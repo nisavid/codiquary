@@ -1,0 +1,174 @@
+# ADR 0002: Use bounded overlay stores for the disposable Tough proof
+
+## Status
+
+Proposed. This decision requires maintainer approval and a fresh harmless
+runtime admission before it can authorize proof execution.
+
+## Context
+
+The disposable Tough proof needs rootless Podman stores for source acquisition,
+offline image construction, and executor use. A retained comparison used a
+home-backed VFS store. That record remains historical evidence, but it does not
+authorize a current run. The observed kernel, filesystem, and Podman binary
+prerequisites are compatible with native rootless overlay, and
+`fuse-overlayfs` is absent. Successful rootless overlay operation has not been
+observed for this proposal.
+
+The proof already binds Podman, crun, conmon, pasta, its empty configuration,
+seccomp profile, phase inputs, namespace observations, controller receipts,
+cleanup, and completion evidence. Storage selection and retirement must join
+that boundary without weakening those controls.
+
+## Decision
+
+Use the native `overlay` graph driver. Each task receives a receipt-safe owner
+name and three sequential store names: `acquisition`, `construction`, and
+`executor`. Their state directories are exactly
+`/var/tmp/codiquary-exact-target-tough/<owner>/<store>`, with `root` and
+`runroot` beneath that directory. The controller passes the driver, root,
+runroot, runtime, conmon, network helper, event backend, and closed empty
+configuration on every engine call.
+
+The fixed storage parent is a canonical nonsymlink directory owned by the
+invoking rootless UID with mode 0700. An existing owner directory must meet the
+same authority checks before any child is created. Every store carries a
+read-only version-2 ownership record that binds its schema, owner,
+store, state, root, runroot, driver, rootless UID, and immediate predecessor
+retirement path and digest. Acquisition alone carries null predecessor fields. Canonical-path,
+symlink, mode, and UID checks run before an engine call. OCI configuration,
+shared-memory, and conmon paths must remain inside the same owned overlay
+state.
+
+The stores are sequential. Acquisition has no predecessor and is the only
+store that accepts the no-predecessor marker. Construction starts only after
+authenticating and consuming acquisition retirement, and retires only after
+build evidence is frozen. The executor starts only after authenticating and
+consuming construction retirement. Arbitrary names, bypassed predecessors,
+wrong successors, and reused transitions reject. Construction and executor
+remain unready while their ownership record is private and the predecessor
+successor marker is written, moded, and authenticated. All fallible transition
+validation finishes against that private ownership and the authenticated
+unready record. The transition then publishes ownership and removes the
+unready record as its final commit step. A writer, mode, or authentication
+failure leaves a durable authenticated unready record, publishes no usable
+successor, and blocks validation, controller use, retirement, and later
+allocation before any engine action. The executor may remain for the admitted phase
+sequence, then retires after all phase snapshots and final evidence are frozen.
+Retirement uses the same closed controller to reset only the exactly bound
+store. It first authenticates a task-owned receipt root and retained-copy
+destination outside root and runroot, then retains and verifies the canonical
+evidence. The record distinguishes controller preflight, version, and reset
+stages from an actual reset attempt and engine status, using current-call state
+rather than a planned argv or an earlier receipt. Both inventory traversals
+have decisive status checks, and their conversion must succeed. After reset, the retained copy,
+retirement record, and matching marker must still authenticate. Successor
+preparation authenticates its complete marker and the retirement-record digest
+before returning; terminal retirement authenticates without naming a
+successor. Missing, changed, unreadable, unsafe, or inside-store evidence;
+unsafe receipt placement; failed evidence retention or reset; incomplete
+inventory traversal or conversion; remaining resources; or failed post-reset
+authentication records `reconciliation-required` without inventing an engine
+or evidence observation and leaves the state available for review.
+Receipt placement inside a reset target records the stop in the authenticated
+state. An unsafe storage-retirement child under a safe owned receipt parent
+records the stop in that parent without writing the rejected child.
+
+## Authority effect
+
+This ADR and its source changes grant no runtime, review, publication, proof,
+or cleanup authority. The historical VFS executor and its receipts grant none
+either. The current-executor gate and deterministic assembler fail closed until
+a fresh harmless overlay admission, completion, independent review, and
+publication record are rebound to the proposal's exact source and guide bytes.
+
+## Alternatives
+
+- Keep the home-backed VFS store: rejected because it violates the required
+  storage location and is already superseded evidence.
+- Use `fuse-overlayfs`: rejected because the helper is absent and installing or
+  qualifying new equipment is outside this proposal.
+- Let Podman choose its default store: rejected because it can reach unrelated
+  state and cannot prove task ownership or bounded retirement.
+- Delete storage paths directly: rejected because path deletion bypasses the
+  engine receipt and can cross an ownership boundary.
+
+## Compatibility and migration
+
+Old VFS receipts, completion records, source bindings, and disposable
+version-1 ownership records remain immutable historical evidence. They are not
+upgraded, rebound, or rewritten as overlay evidence. Adoption requires a
+fresh overlay observation and factual rebinding of the current executor's
+status, driver, state, root, runroot, source and guide identities, controller
+and lifecycle identities, invocation, completion, review, and publication
+records. Any changed dependency invalidates later evidence and requires its
+gate to run again.
+
+This correction retains the public Rust proof test at SHA-256
+`b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
+and retains the phase command at SHA-256
+`2e6a5a6a9fbd0197e8983a0c889251badb3b27669eb5b9c5655fd989fdffedbc`.
+Relative to its parent, the Rust error helper changes from full-chain traversal
+to one immediate `source()` step. This source correction performs no Rust
+execution and therefore establishes no emitted diagnostic. The proposal also
+changes the controller, lifecycle guide, trapped lifecycle checker, private
+admission and assembly gates, completion validation, and maintained preparation
+procedure.
+
+## Conformance changes
+
+The trapped lifecycle checker maps the explicit `/var/tmp` parent into its
+synthetic case tree. It proves fixed-parent and owner authority, exact
+acquisition-to-construction-to-executor transitions, overlay argv and ownership
+records, foreign-target and unsafe receipt-destination rejection before engine
+action, truthful current-call controller-stage and reset-attempt accounting,
+durable unsafe-destination, evidence-read, reset, causal first-traversal,
+conversion, and post-reset retention stops,
+authenticated successor and terminal markers, and an exact completed
+retirement. Interrupted successor-marker writing, mode setting, authentication,
+and final transition validation each retain an unready successor that rejects
+validation, controller use, retirement, and later allocation without an adapter action.
+Mutation controls make wrong status, incorrect attempt, missing stop or
+successor markers, a removed first-traversal guard, and removal of the
+transition-commit boundary or final-transition validation fail at their
+intended assertions. No production engine or helper
+executable survives adaptation.
+
+The trapped complete callers and deterministic assembler reject the supplied
+historical VFS executor before phase or output creation. Their overlay success,
+mutation, duplicate-core, and first-red-oracle cases must run again after the
+fresh admission facts are rebound. The overlay cases authenticate the complete
+retirement record and its engine receipt and retained evidence through the
+assembler and both caller gates. The assembler's three-entry transition
+snapshot is checked against freshly authenticated identities in both closed
+caller schemas. Python parsing, shell syntax, exact private
+and public block mirroring, and the fixed Rust and phase-command hashes remain
+source hand-back checks.
+
+## Threat-model impact
+
+Native overlay adds mount-backed graph state and makes cleanup correctness part
+of the proof boundary. The relevant failure modes and controls are:
+
+- Accidental or foreign deletion: exact canonical owner/store/state bindings,
+  a read-only ownership record, and rejection of symlinks or default stores
+  keep retirement within the task directory.
+- Stale path or receipt reuse: a store must be absent before preparation; each
+  construction or executor ownership record binds the immediate predecessor's
+  retirement path and digest, and the predecessor's completed successor marker
+  binds that record and exact replacement path before the new ownership record
+  becomes usable.
+- Overlay mount or path substitution: every engine call fixes `overlay`, root,
+  runroot, runtime, conmon, configuration, and helper paths; admission must
+  observe OCI config, shared-memory, and conmon paths inside the owned state.
+- Cleanup failure: the controller records whether reset ran and whether
+  inventory completed, emits `reconciliation-required`, and preserves the
+  state rather than claiming retirement or an empty inventory.
+- Premature cleanup or excessive retention: retirement requires a retained
+  evidence digest, so snapshots precede cleanup; acquisition and construction
+  cannot outlive their successor transition, while the executor remains only
+  through the admitted phase sequence and final evidence capture.
+
+Residual risk remains until a real rootless overlay admission demonstrates the
+host behavior and an independent review accepts the rebound facts. This
+proposal does not claim that observation.

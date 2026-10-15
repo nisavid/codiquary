@@ -8,6 +8,10 @@ Accepted records:
 
 - [ADR 0001: Use the hosted DCO app for contribution attestation](0001-use-hosted-dco-app.md)
 
+Proposed records awaiting maintainer approval and runtime admission:
+
+- [ADR 0002: Use bounded overlay stores for the disposable Tough proof](0002-use-bounded-overlay-stores-for-the-disposable-tough-proof.md)
+
 The provenance handoff links the pre-repository decisions that constrain the
 genesis work.
 

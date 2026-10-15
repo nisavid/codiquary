@@ -14,6 +14,20 @@ evidence they affect have a clean renewed review. The final replay commands are
 recorded now so later evidence cannot silently choose a different method, but
 they are not authorized to run against this foundation revision.
 
+The storage proposal selects native overlay with root and runroot under
+`/var/tmp`. The documented host compatibility inputs do not establish that
+rootless overlay works on the selected runtime. A maintainer-approved harmless
+admission must observe that behavior before any proof phase or current-executor
+rebinding. There is no VFS or fuse-overlayfs fallback.
+
+The public Rust test is fixed at SHA-256
+`b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
+and the phase command is fixed at SHA-256
+`2e6a5a6a9fbd0197e8983a0c889251badb3b27669eb5b9c5655fd989fdffedbc`.
+Relative to its parent, the Rust error helper changes from traversing the full
+error chain to reading one immediate `source()` step. No Rust execution in this
+source correction establishes the emitted diagnostic.
+
 ## Public inputs and prerequisites
 
 Prepare one public-source directory with this relative layout:
@@ -352,7 +366,8 @@ Every native OCI action crosses one controller interface. It verifies the
 reviewed Podman, crun, conmon, and pasta bytes immediately before each action,
 selects `/usr/bin/crun` and `/usr/bin/conmon` through Podman's shared global
 option array, records their versions and the exact argv, and writes the result
-to a host-only receipt directory. Podman's [`--conmon` global
+to a canonical task-owned receipt directory outside the reset root and
+runroot. Podman's [`--conmon` global
 option](https://docs.podman.io/en/v6.1.0/markdown/podman.1.html)
 selects the conmon binary instead of the configured default. Each fresh
 controller state contains explicit empty `containers.conf` and `mounts.conf`
@@ -368,7 +383,15 @@ controller also hashes that input before and after the call and records both
 checks. Podman's version receipt uses the same scrubbed environment,
 task-owned state, storage configuration, runtime selection, configuration
 files, and hook directory as the action it precedes. The controller
-never changes the caller's shell options. That directory is local review
+never changes the caller's shell options. Each store uses native overlay with
+an explicit root and runroot beneath
+`/var/tmp/codiquary-exact-target-tough/<storage-owner>/<store>`. A mode-0400
+version-2 ownership record binds that canonical path, root, runroot, driver,
+task owner, store name, rootless UID, and, for construction or executor, the
+immediate predecessor retirement path and digest before any engine call.
+Acquisition has null predecessor fields. A home-backed path, VFS
+driver, foreign owner or store, symlinked path, retired marker, or unresolved
+retirement stops before the engine boundary. That directory is local review
 evidence: it can contain host paths and must never be mounted into a container
 or published. Public evidence uses the container-only mount projection emitted
 by the admission preflight below. A controller action is complete only when
@@ -376,6 +399,15 @@ by the admission preflight below. A controller action is complete only when
 and a private same-directory temporary manifest has been atomically renamed to
 that final path. A partial receipt directory or temporary manifest grants no
 completed controller result.
+
+Storage retirement records the furthest observed controller stage separately
+from reset attempt and engine status, using state set by the current controller
+call rather than receipt-path presence. Preflight, version, action-argv, and
+pre-existing-receipt failures cannot claim a reset attempt or engine result.
+A reset result advances to inventory only when its complete current receipt
+authenticates the same status. Each root and runroot traversal status is
+decisive before conversion; both traversals and the conversion must succeed
+before an empty inventory can be recorded.
 
 Define this controller once in the coordinator shell before construction,
 loading, inspection, or execution:
@@ -387,13 +419,285 @@ CQ_CONMON_SHA256=bb6dcb31b2a7c055a6fc5b5c4ddfd325ac12036e13e004dcf63eb812a68016d
 CQ_PASTA_SHA256=df9f5596ade83d28909c22c8487e422bece000c8253f00bd67bb7a96e0d63aa4
 CQ_EMPTY_CONFIG_SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 CQ_SECCOMP_SHA256=9b755202516aee4b45d9d411ab800c20fe4f7af97166a93b7f07d5b16c1a4ecd
+CQ_PODMAN_STORAGE_PARENT=/var/tmp/codiquary-exact-target-tough
 readonly CQ_PODMAN_SHA256 CQ_CRUN_SHA256 CQ_CONMON_SHA256 CQ_PASTA_SHA256
 readonly CQ_EMPTY_CONFIG_SHA256 CQ_SECCOMP_SHA256
+readonly CQ_PODMAN_STORAGE_PARENT
+
+cq_validate_podman_storage_parent() {
+  test "$#" -eq 0 || return 1
+  test -d "$CQ_PODMAN_STORAGE_PARENT" \
+    && test ! -L "$CQ_PODMAN_STORAGE_PARENT" \
+    && test "$(cd "$CQ_PODMAN_STORAGE_PARENT" && pwd -P)" \
+      = "$CQ_PODMAN_STORAGE_PARENT" || return 1
+  test "$(/usr/bin/stat -c '%u' "$CQ_PODMAN_STORAGE_PARENT")" \
+    -eq "$(/usr/bin/id -u)" || return 1
+  test "$(/usr/bin/stat -c '%a' "$CQ_PODMAN_STORAGE_PARENT")" \
+    = 700 || return 1
+}
+
+cq_validate_podman_state_record() {
+  test "$#" -eq 5 || return 1
+  local state=$1
+  local owner=$2
+  local store=$3
+  local ownership=$4
+  local transition=$5
+  [[ "$owner" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
+  [[ "$store" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
+  test "$state" = "$CQ_PODMAN_STORAGE_PARENT/$owner/$store" || return 1
+  [[ "$state" = /* && "$state" != *$'\n'* ]] || return 1
+  cq_validate_podman_storage_parent || return 1
+  test -d "$CQ_PODMAN_STORAGE_PARENT/$owner" \
+    && test ! -L "$CQ_PODMAN_STORAGE_PARENT/$owner" || return 1
+  test "$(cd "$CQ_PODMAN_STORAGE_PARENT/$owner" && pwd -P)" \
+    = "$CQ_PODMAN_STORAGE_PARENT/$owner" || return 1
+  test "$(/usr/bin/stat -c '%u' "$CQ_PODMAN_STORAGE_PARENT/$owner")" \
+    -eq "$(/usr/bin/id -u)" || return 1
+  test "$(/usr/bin/stat -c '%a' "$CQ_PODMAN_STORAGE_PARENT/$owner")" \
+    = 700 || return 1
+  test -d "$state" && test ! -L "$state" \
+    && test "$(cd "$state" && pwd -P)" = "$state" || return 1
+  test "$(/usr/bin/stat -c '%u' "$state")" \
+    -eq "$(/usr/bin/id -u)" || return 1
+  test "$(/usr/bin/stat -c '%a' "$state")" = 700 || return 1
+  case "$transition" in
+    retiring)
+      test ! -e "$state/store-retired.json" \
+        && test -e "$state/store-retirement-reconciliation.json" || return 1
+      ;;
+    *)
+      test ! -e "$state/store-retired.json" \
+        && test ! -e "$state/store-retirement-reconciliation.json" || return 1
+      ;;
+  esac
+  case "$transition" in
+    ready|retiring)
+      test "$ownership" = "$state/store-ownership.json" \
+        && test ! -e "$state/store-transition-unready.json" || return 1
+      ;;
+    unready)
+      test "$ownership" = "$state/.store-ownership.json.unready" \
+        && test ! -e "$state/store-ownership.json" \
+        && test -f "$state/store-transition-unready.json" \
+        && test ! -L "$state/store-transition-unready.json" \
+        && test "$(/usr/bin/stat -c '%a' \
+          "$state/store-transition-unready.json")" = 400 \
+        && test "$(/usr/bin/stat -c '%u' \
+          "$state/store-transition-unready.json")" \
+          -eq "$(/usr/bin/id -u)" || return 1
+      ;;
+    *) return 1 ;;
+  esac
+
+  local directory
+  for directory in home runtime root runroot; do
+    test -d "$state/$directory" && test ! -L "$state/$directory" \
+      || return 1
+    test "$(/usr/bin/stat -c '%u' "$state/$directory")" \
+      -eq "$(/usr/bin/id -u)" || return 1
+    test "$(/usr/bin/stat -c '%a' "$state/$directory")" = 700 || return 1
+  done
+  for directory in config config/containers hooks; do
+    test -d "$state/$directory" && test ! -L "$state/$directory" \
+      || return 1
+    test "$(/usr/bin/stat -c '%u' "$state/$directory")" \
+      -eq "$(/usr/bin/id -u)" || return 1
+    test "$(/usr/bin/stat -c '%a' "$state/$directory")" = 500 || return 1
+  done
+  test -f "$ownership" && test ! -L "$ownership" || return 1
+  test "$(/usr/bin/stat -c '%a' "$ownership")" = 400 || return 1
+  test "$(/usr/bin/stat -c '%u' "$ownership")" \
+    -eq "$(/usr/bin/id -u)" || return 1
+  local predecessor_retirement
+  predecessor_retirement=$(/usr/bin/python3 - \
+    "$ownership" "$state" "$owner" "$store" \
+    "$(/usr/bin/id -u)" "$CQ_PODMAN_STORAGE_PARENT" "$transition" \
+    "$state/store-transition-unready.json" \
+    <<'PY_STORAGE_OWNERSHIP'
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+ownership, state, owner, store, uid, storage_parent, transition, unready = sys.argv[1:]
+record = json.loads(Path(ownership).read_text(encoding="utf-8"))
+expected = {
+    "driver": "overlay",
+    "owner": owner,
+    "predecessor_retirement": None,
+    "predecessor_retirement_sha256": None,
+    "root": f"{state}/root",
+    "runroot": f"{state}/runroot",
+    "schema": "io.nisavid.codiquary.podman-store-ownership/v2",
+    "state": state,
+    "store": store,
+    "uid": int(uid),
+}
+if store != "acquisition":
+    predecessor = {"construction": "acquisition", "executor": "construction"}.get(store)
+    predecessor_path = record.get("predecessor_retirement")
+    predecessor_sha256 = record.get("predecessor_retirement_sha256")
+    if (
+        predecessor is None
+        or not isinstance(predecessor_path, str)
+        or "\n" in predecessor_path
+        or not isinstance(predecessor_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", predecessor_sha256) is None
+    ):
+        raise SystemExit("Podman store predecessor binding changed")
+    path = Path(predecessor_path)
+    metadata = path.lstat()
+    if (
+        not path.is_absolute()
+        or path.is_symlink()
+        or path.resolve(strict=True) != path
+        or not stat.S_ISREG(metadata.st_mode)
+        or stat.S_IMODE(metadata.st_mode) != 0o400
+        or metadata.st_uid != os.getuid()
+        or hashlib.sha256(path.read_bytes()).hexdigest() != predecessor_sha256
+    ):
+        raise SystemExit("Podman store predecessor binding changed")
+    expected["predecessor_retirement"] = predecessor_path
+    expected["predecessor_retirement_sha256"] = predecessor_sha256
+if record != expected:
+    raise SystemExit("Podman store ownership changed")
+if transition == "unready":
+    unready_path = Path(unready)
+    unready_metadata = unready_path.lstat()
+    expected_unready = {
+        "outcome": "unready",
+        "owner": owner,
+        "predecessor_retirement": expected["predecessor_retirement"],
+        "predecessor_retirement_sha256": expected[
+            "predecessor_retirement_sha256"
+        ],
+        "schema": "io.nisavid.codiquary.podman-store-transition-unready/v1",
+        "state": state,
+        "store": store,
+    }
+    if (
+        not stat.S_ISREG(unready_metadata.st_mode)
+        or unready_path.is_symlink()
+        or unready_path.resolve(strict=True) != unready_path
+        or stat.S_IMODE(unready_metadata.st_mode) != 0o400
+        or unready_metadata.st_uid != os.getuid()
+        or json.loads(unready_path.read_text(encoding="utf-8"))
+        != expected_unready
+    ):
+        raise SystemExit("Podman store transition-unready record changed")
+print(expected["predecessor_retirement"] or "-")
+PY_STORAGE_OWNERSHIP
+  ) || return 1
+  if test "$predecessor_retirement" != -; then
+    cq_storage_retirement_record_status \
+      "$predecessor_retirement" "$owner" "$state" committed || return 1
+  fi
+}
+
+cq_validate_podman_state() {
+  test "$#" -eq 3 || return 1
+  cq_validate_podman_state_record \
+    "$1" "$2" "$3" "$1/store-ownership.json" ready
+}
+
+cq_validate_podman_retirement_blocker() {
+  test "$#" -eq 4 || return 1
+  local state=$1 owner=$2 store=$3 record=$4
+  local marker="$state/store-retirement-reconciliation.json"
+  /usr/bin/python3 - "$marker" "$record" "$state" "$owner" "$store" \
+    <<'PY_STORAGE_RETIREMENT_BLOCKER_STATUS' || return 1
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+marker_path, record_path, state, owner, store = sys.argv[1:]
+marker_path = Path(marker_path)
+record_path = Path(record_path)
+for path in (marker_path, record_path):
+    metadata = path.lstat()
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or path.is_symlink()
+        or path.resolve(strict=True) != path
+        or stat.S_IMODE(metadata.st_mode) != 0o400
+        or metadata.st_uid != os.getuid()
+    ):
+        raise SystemExit("Podman retirement blocker ownership changed")
+record_bytes = record_path.read_bytes()
+record = json.loads(record_bytes)
+if record != {
+    "controller_stage": "not-started",
+    "controller_status": None,
+    "engine_attempted": False,
+    "engine_status": None,
+    "evidence": record.get("evidence"),
+    "inventory_status": "not-attempted",
+    "outcome": "reconciliation-required",
+    "owner": owner,
+    "reason": "retirement-in-progress",
+    "reconciliation_required": True,
+    "reset_attempted": False,
+    "schema": "io.nisavid.codiquary.podman-store-reconciliation-stop/v1",
+    "state": state,
+    "store": store,
+}:
+    raise SystemExit("Podman retirement blocker record changed")
+marker = json.loads(marker_path.read_text(encoding="utf-8"))
+if marker != {
+    "outcome": "reconciliation-required",
+    "record": str(record_path),
+    "record_sha256": hashlib.sha256(record_bytes).hexdigest(),
+    "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+}:
+    raise SystemExit("Podman retirement blocker marker changed")
+PY_STORAGE_RETIREMENT_BLOCKER_STATUS
+}
 
 cq_prepare_podman_state() {
-  test "$#" -eq 1 || return 1
+  test "$#" -eq 4 || return 1
   local state=$1
-  [[ "$state" = /* && "$state" != *$'\n'* ]] || return 1
+  local owner=$2
+  local store=$3
+  local predecessor_retirement=$4
+  local predecessor_retirement_sha256=-
+  [[ "$owner" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
+  [[ "$store" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
+  test "$state" = "$CQ_PODMAN_STORAGE_PARENT/$owner/$store" || return 1
+  case "$store" in
+    acquisition)
+      test "$predecessor_retirement" = - || return 1
+      ;;
+    construction|executor)
+      test "$predecessor_retirement" != - || return 1
+      cq_storage_retirement_status \
+        "$predecessor_retirement" "$owner" "$state" || return 1
+      predecessor_retirement_sha256=$(
+        /usr/bin/sha256sum "$predecessor_retirement"
+      ) || return 1
+      predecessor_retirement_sha256=${predecessor_retirement_sha256%% *}
+      [[ "$predecessor_retirement_sha256" =~ ^[0-9a-f]{64}$ ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  cq_validate_podman_storage_parent || return 1
+  local owner_root="$CQ_PODMAN_STORAGE_PARENT/$owner"
+  if test -e "$owner_root"; then
+    test -d "$owner_root" && test ! -L "$owner_root" || return 1
+    test "$(cd "$owner_root" && pwd -P)" = "$owner_root" || return 1
+    test "$(/usr/bin/stat -c '%u' "$owner_root")" \
+      -eq "$(/usr/bin/id -u)" || return 1
+    test "$(/usr/bin/stat -c '%a' "$owner_root")" = 700 || return 1
+  else
+    mkdir "$owner_root" || return 1
+    chmod 700 "$owner_root" || return 1
+  fi
   test ! -e "$state" || return 1
   mkdir -p "$state/home" "$state/runtime" "$state/root" "$state/runroot" \
     "$state/config/containers" "$state/hooks" || return 1
@@ -404,6 +708,198 @@ cq_prepare_podman_state() {
   chmod 500 "$state/config" "$state/config/containers" "$state/hooks" || return 1
   chmod 400 "$state/config/containers/containers.conf" \
     "$state/config/containers/mounts.conf" || return 1
+  local ownership_output="$state/store-ownership.json"
+  local transition_unready="$state/store-transition-unready.json"
+  if test "$predecessor_retirement" != -; then
+    ownership_output="$state/.store-ownership.json.unready"
+    /usr/bin/python3 - "$transition_unready" "$state" "$owner" "$store" \
+      "$predecessor_retirement" "$predecessor_retirement_sha256" \
+      <<'PY_STORAGE_TRANSITION_UNREADY' || return 1
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+output, state, owner, store, predecessor, predecessor_sha256 = sys.argv[1:]
+record = {
+    "outcome": "unready",
+    "owner": owner,
+    "predecessor_retirement": predecessor,
+    "predecessor_retirement_sha256": predecessor_sha256,
+    "schema": "io.nisavid.codiquary.podman-store-transition-unready/v1",
+    "state": state,
+    "store": store,
+}
+with Path(output).open("x", encoding="utf-8") as stream:
+    stream.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+os.chmod(output, 0o400)
+PY_STORAGE_TRANSITION_UNREADY
+    test -f "$transition_unready" && test ! -L "$transition_unready" \
+      && test "$((10#$(/usr/bin/stat -c '%a' "$transition_unready")))" -eq 400 \
+      && test "$(/usr/bin/stat -c '%u' "$transition_unready")" \
+        -eq "$(/usr/bin/id -u)" || return 1
+    /usr/bin/python3 - "$transition_unready" "$state" "$owner" "$store" \
+      "$predecessor_retirement" "$predecessor_retirement_sha256" \
+      <<'PY_STORAGE_TRANSITION_UNREADY_STATUS' || return 1
+import json
+from pathlib import Path
+import sys
+
+path, state, owner, store, predecessor, predecessor_sha256 = sys.argv[1:]
+expected = {
+    "outcome": "unready",
+    "owner": owner,
+    "predecessor_retirement": predecessor,
+    "predecessor_retirement_sha256": predecessor_sha256,
+    "schema": "io.nisavid.codiquary.podman-store-transition-unready/v1",
+    "state": state,
+    "store": store,
+}
+if json.loads(Path(path).read_text(encoding="utf-8")) != expected:
+    raise SystemExit("Podman store transition-unready record changed")
+PY_STORAGE_TRANSITION_UNREADY_STATUS
+  fi
+  /usr/bin/python3 - "$ownership_output" "$state" \
+    "$owner" "$store" "$(/usr/bin/id -u)" \
+    "$predecessor_retirement" "$predecessor_retirement_sha256" \
+    <<'PY_STORAGE_OWNERSHIP'
+import json
+from pathlib import Path
+import sys
+
+output, state, owner, store, uid, predecessor, predecessor_sha256 = sys.argv[1:]
+record = {
+    "driver": "overlay",
+    "owner": owner,
+    "predecessor_retirement": None if predecessor == "-" else predecessor,
+    "predecessor_retirement_sha256": (
+        None if predecessor_sha256 == "-" else predecessor_sha256
+    ),
+    "root": f"{state}/root",
+    "runroot": f"{state}/runroot",
+    "schema": "io.nisavid.codiquary.podman-store-ownership/v2",
+    "state": state,
+    "store": store,
+    "uid": int(uid),
+}
+with Path(output).open("x", encoding="utf-8") as stream:
+    stream.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+PY_STORAGE_OWNERSHIP
+  chmod 400 "$ownership_output" || return 1
+  if test "$predecessor_retirement" = -; then
+    cq_validate_podman_state "$state" "$owner" "$store" || return 1
+    return 0
+  fi
+  if test "$predecessor_retirement" != -; then
+    local successor_marker
+    successor_marker=$(/usr/bin/python3 -c \
+      'import json,sys; print(json.load(open(sys.argv[1]))["state"] + "/store-successor.json")' \
+      "$predecessor_retirement") || return 1
+    if /usr/bin/python3 - "$predecessor_retirement" "$state" \
+      <<'PY_STORAGE_SUCCESSOR'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+record_path = Path(sys.argv[1])
+successor = sys.argv[2]
+record = json.loads(record_path.read_text(encoding="utf-8"))
+marker = Path(record["state"]) / "store-successor.json"
+with marker.open("x", encoding="utf-8") as stream:
+    stream.write(
+        json.dumps(
+            {
+                "record": str(record_path),
+                "record_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest(),
+                "schema": "io.nisavid.codiquary.podman-store-successor/v1",
+                "successor": successor,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+PY_STORAGE_SUCCESSOR
+    then
+      :
+    else
+      return 1
+    fi
+    chmod 400 "$successor_marker" || return 1
+    /usr/bin/python3 - "$predecessor_retirement" "$successor_marker" \
+      "$state" <<'PY_STORAGE_SUCCESSOR_STATUS' || return 1
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+record_path = Path(sys.argv[1])
+marker_path = Path(sys.argv[2])
+successor = sys.argv[3]
+metadata = marker_path.lstat()
+expected = {
+    "record": str(record_path),
+    "record_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest(),
+    "schema": "io.nisavid.codiquary.podman-store-successor/v1",
+    "successor": successor,
+}
+if (
+    not stat.S_ISREG(metadata.st_mode)
+    or marker_path.is_symlink()
+    or marker_path.resolve() != marker_path
+    or stat.S_IMODE(metadata.st_mode) != 0o400
+    or metadata.st_uid != os.getuid()
+    or json.loads(marker_path.read_text(encoding="utf-8")) != expected
+):
+    raise SystemExit("storage successor marker is incomplete")
+PY_STORAGE_SUCCESSOR_STATUS
+    cq_storage_retirement_record_status \
+      "$predecessor_retirement" "$owner" "$state" committed || return 1
+    /usr/bin/python3 - "$ownership_output" "$state" "$owner" "$store" \
+      "$(/usr/bin/id -u)" "$predecessor_retirement" \
+      "$predecessor_retirement_sha256" <<'PY_STORAGE_OWNERSHIP_STATUS' \
+      || return 1
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+path, state, owner, store, uid, predecessor, predecessor_sha256 = sys.argv[1:]
+path = Path(path)
+metadata = path.lstat()
+expected = {
+    "driver": "overlay",
+    "owner": owner,
+    "predecessor_retirement": predecessor,
+    "predecessor_retirement_sha256": predecessor_sha256,
+    "root": f"{state}/root",
+    "runroot": f"{state}/runroot",
+    "schema": "io.nisavid.codiquary.podman-store-ownership/v2",
+    "state": state,
+    "store": store,
+    "uid": int(uid),
+}
+if (
+    not stat.S_ISREG(metadata.st_mode)
+    or path.is_symlink()
+    or path.resolve(strict=True) != path
+    or stat.S_IMODE(metadata.st_mode) != 0o400
+    or metadata.st_uid != os.getuid()
+    or json.loads(path.read_text(encoding="utf-8")) != expected
+):
+    raise SystemExit("Podman store ownership is not ready")
+PY_STORAGE_OWNERSHIP_STATUS
+    cq_validate_podman_state_record \
+      "$state" "$owner" "$store" "$ownership_output" unready || return 1
+    /usr/bin/mv --no-target-directory \
+      "$ownership_output" "$state/store-ownership.json" || return 1
+    /usr/bin/rm -- "$transition_unready" || return 1
+  fi
 }
 
 cq_validate_sha256_manifest() {
@@ -455,18 +951,192 @@ cq_controller_receipt_status() {
   printf '%s\n' "$status"
 }
 
+cq_storage_retirement_record_status() {
+  test "$#" -eq 4 || return 1
+  local record=$1
+  local owner=$2
+  local replacement_state=$3
+  local transition_status=$4
+  [[ "$transition_status" = unconsumed || "$transition_status" = committed ]] \
+    || return 1
+  [[ "$owner" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
+  [[ "$record" = /* ]] || return 1
+  [[ "$replacement_state" = - || "$replacement_state" = /* ]] || return 1
+  test -f "$record" && test ! -L "$record" || return 1
+  test "$(/usr/bin/stat -c '%a' "$record")" = 400 || return 1
+  /usr/bin/python3 - "$record" "$owner" "$replacement_state" \
+    "$CQ_PODMAN_STORAGE_PARENT" "$transition_status" \
+    <<'PY_STORAGE_RETIREMENT_STATUS'
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+record_path = Path(sys.argv[1])
+owner = sys.argv[2]
+replacement_state = Path(sys.argv[3])
+storage_parent = Path(sys.argv[4])
+transition_status = sys.argv[5]
+record_metadata = record_path.lstat()
+if (
+    not stat.S_ISREG(record_metadata.st_mode)
+    or record_path.is_symlink()
+    or record_path.resolve() != record_path
+    or record_metadata.st_uid != os.getuid()
+):
+    raise SystemExit("storage retirement record ownership changed")
+record = json.loads(record_path.read_text(encoding="utf-8"))
+expected_keys = {
+    "controller_stage", "controller_status", "driver", "engine_attempted",
+    "engine_receipt", "engine_receipt_sha256", "engine_status",
+    "inventory_status", "reason", "reset_attempted",
+    "evidence", "outcome", "owner", "reconciliation_required",
+    "remaining_owned_resources", "root", "runroot", "schema", "state", "store",
+}
+if set(record) != expected_keys:
+    raise SystemExit("storage retirement record shape changed")
+state = Path(record["state"])
+store = record["store"]
+terminal = str(replacement_state) == "-"
+successor = None if terminal else replacement_state.name
+predecessor = None if terminal else {
+    "construction": "acquisition", "executor": "construction"
+}.get(successor)
+if (
+    record["schema"] != "io.nisavid.codiquary.podman-store-retirement/v1"
+    or record["driver"] != "overlay"
+    or record["owner"] != owner
+    or not isinstance(store, str)
+    or re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", store) is None
+    or (not terminal and predecessor is None)
+    or (not terminal and store != predecessor)
+    or (not terminal and state != storage_parent / owner / predecessor)
+    or (not terminal and replacement_state != storage_parent / owner / successor)
+    or (terminal and state != storage_parent / owner / store)
+    or record["root"] != str(state / "root")
+    or record["runroot"] != str(state / "runroot")
+    or record["outcome"] != "retired"
+    or record["reconciliation_required"] is not False
+    or record["remaining_owned_resources"] != []
+    or record["controller_stage"] != "reset"
+    or record["controller_status"] != 0
+    or record["engine_attempted"] is not True
+    or record["engine_status"] != 0
+    or record["inventory_status"] != "complete"
+    or record["reason"] is not None
+    or record["reset_attempted"] is not True
+):
+    raise SystemExit("storage retirement did not authorize replacement")
+receipt_relative = record["engine_receipt"]
+if (
+    not isinstance(receipt_relative, str)
+    or receipt_relative.startswith("/")
+    or ".." in Path(receipt_relative).parts
+):
+    raise SystemExit("storage retirement receipt path changed")
+receipt = record_path.parent.parent / receipt_relative
+evidence = record["evidence"]
+if not isinstance(evidence, dict) or set(evidence) != {"path", "sha256"}:
+    raise SystemExit("storage retirement evidence shape changed")
+reset_roots = (state / "root", state / "runroot")
+for path, expected, label in (
+    (receipt, record["engine_receipt_sha256"], "engine receipt"),
+    (Path(evidence["path"]), evidence["sha256"], "retained evidence"),
+):
+    metadata = path.lstat()
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or path.is_symlink()
+        or path.resolve() != path
+        or metadata.st_uid != os.getuid()
+        or any(path == root or root in path.parents for root in reset_roots)
+        or not isinstance(expected, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected) is None
+        or hashlib.sha256(path.read_bytes()).hexdigest() != expected
+    ):
+        raise SystemExit(f"storage retirement {label} changed")
+    if label == "retained evidence" and stat.S_IMODE(metadata.st_mode) != 0o400:
+        raise SystemExit("storage retirement retained evidence mode changed")
+marker = state / "store-retired.json"
+marker_metadata = marker.lstat()
+if (
+    not stat.S_ISREG(marker_metadata.st_mode)
+    or marker.is_symlink()
+    or marker.resolve() != marker
+    or stat.S_IMODE(marker_metadata.st_mode) != 0o400
+    or marker_metadata.st_uid != os.getuid()
+):
+    raise SystemExit("storage retirement marker ownership changed")
+marker_record = json.loads(marker.read_text(encoding="utf-8"))
+expected_marker = {
+    "outcome": "retired",
+    "record": str(record_path),
+    "record_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest(),
+    "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+}
+if marker_record != expected_marker:
+    raise SystemExit("storage retirement marker changed")
+successor_marker = state / "store-successor.json"
+if terminal or transition_status == "unconsumed":
+    if successor_marker.exists():
+        raise SystemExit("storage retirement successor was already consumed")
+else:
+    successor_metadata = successor_marker.lstat()
+    expected_successor = {
+        "record": str(record_path),
+        "record_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest(),
+        "schema": "io.nisavid.codiquary.podman-store-successor/v1",
+        "successor": str(replacement_state),
+    }
+    if (
+        not stat.S_ISREG(successor_metadata.st_mode)
+        or successor_marker.is_symlink()
+        or successor_marker.resolve(strict=True) != successor_marker
+        or stat.S_IMODE(successor_metadata.st_mode) != 0o400
+        or successor_metadata.st_uid != os.getuid()
+        or json.loads(successor_marker.read_text(encoding="utf-8"))
+        != expected_successor
+    ):
+        raise SystemExit("storage successor marker is incomplete")
+PY_STORAGE_RETIREMENT_STATUS
+}
+
+cq_storage_retirement_status() {
+  test "$#" -eq 3 || return 1
+  cq_storage_retirement_record_status "$1" "$2" "$3" unconsumed
+}
+
 cq_oci_controller() {
-  test "$#" -ge 4 || return 125
+  test "$#" -ge 6 || return 125
+  CQ_CONTROLLER_CURRENT_STAGE=preflight
+  CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED=false
   local state=$1
-  local receipt_root=$2
-  local receipt_name=$3
-  shift 3 || return 125
-  [[ "$state" = /* && -d "$state" ]] || return 125
+  local owner=$2
+  local store=$3
+  local receipt_root=$4
+  local receipt_name=$5
+  shift 5 || return 125
+  if test "${CQ_RETIREMENT_IN_PROGRESS_STATE:-}" = "$state" \
+      && test -n "${CQ_RETIREMENT_IN_PROGRESS_RECORD:-}"; then
+    cq_validate_podman_state_record \
+      "$state" "$owner" "$store" "$state/store-ownership.json" retiring \
+      || return 125
+    cq_validate_podman_retirement_blocker \
+      "$state" "$owner" "$store" "$CQ_RETIREMENT_IN_PROGRESS_RECORD" \
+      || return 125
+  else
+    cq_validate_podman_state "$state" "$owner" "$store" || return 125
+  fi
   [[ "$receipt_root" = /* && -d "$receipt_root" ]] || return 125
   [[ "$receipt_name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 125
-  for directory in home runtime root runroot config config/containers hooks; do
-    test -d "$state/$directory" && test ! -L "$state/$directory" || return 125
-  done
+  local ownership="$state/store-ownership.json"
+  local ownership_sha256
+  ownership_sha256=$(/usr/bin/sha256sum "$ownership") || return 125
+  ownership_sha256=${ownership_sha256%% *}
+  [[ "$ownership_sha256" =~ ^[0-9a-f]{64}$ ]] || return 125
   local containers_conf="$state/config/containers/containers.conf"
   local mounts_conf="$state/config/containers/mounts.conf"
   test -f "$containers_conf" && test ! -L "$containers_conf" || return 125
@@ -509,7 +1179,7 @@ cq_oci_controller() {
     /usr/bin/podman
     --root "$state/root"
     --runroot "$state/runroot"
-    --storage-driver vfs
+    --storage-driver overlay
     --runtime /usr/bin/crun
     --conmon /usr/bin/conmon
     --cgroup-manager cgroupfs
@@ -667,7 +1337,8 @@ PY_CONTROLLER_STDIN
       "$CQ_CONMON_SHA256" /usr/bin/conmon \
       "$CQ_PASTA_SHA256" /usr/bin/pasta \
       "$CQ_EMPTY_CONFIG_SHA256" "$containers_conf" \
-      "$CQ_EMPTY_CONFIG_SHA256" "$mounts_conf"
+      "$CQ_EMPTY_CONFIG_SHA256" "$mounts_conf" \
+      "$ownership_sha256" "$ownership"
     if [[ -n "$controller_input" ]]; then
       printf '%s  %s\n' "$controller_input_sha256" "$controller_input"
     fi
@@ -682,6 +1353,7 @@ PY_CONTROLLER_STDIN
   } \
     | /usr/bin/sha256sum -c - > "$receipt_dir/controller.sha256" \
     || return 125
+  CQ_CONTROLLER_CURRENT_STAGE=version
   if {
     "${podman_environment[@]}" "${podman_command[@]}" version &&
       /usr/bin/id -u &&
@@ -693,6 +1365,7 @@ PY_CONTROLLER_STDIN
   else
     return 125
   fi
+  CQ_CONTROLLER_CURRENT_STAGE=action-preflight
   printf '%q ' "${podman_environment[@]}" "${podman_command[@]}" "$@" \
     > "$receipt_dir/argv.txt" || return 125
   printf '\n' >> "$receipt_dir/argv.txt" || return 125
@@ -716,6 +1389,7 @@ PY_CONTROLLER_STDIN
         "$CQ_PASTA_SHA256" /usr/bin/pasta \
         "$CQ_EMPTY_CONFIG_SHA256" "$containers_conf" \
         "$CQ_EMPTY_CONFIG_SHA256" "$mounts_conf" \
+        "$ownership_sha256" "$ownership" \
         "$controller_stdin_expected_sha256" "$controller_stdin_expected" \
         "$controller_stdin_validator_sha256" "$controller_stdin_validator"
     } | /usr/bin/sha256sum -c - >> "$receipt_dir/controller.sha256" \
@@ -727,6 +1401,7 @@ PY_CONTROLLER_STDIN
   fi
 
   local status
+  CQ_CONTROLLER_CURRENT_STAGE=reset
   if [[ -n "$controller_stdin_fifo" ]]; then
     if (
       set -o pipefail
@@ -753,6 +1428,7 @@ PY_CONTROLLER_STDIN
       status=$?
     fi
   fi
+  CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED=true
   test -d "$hooks_dir" && test ! -L "$hooks_dir" || return 125
   test "$(/usr/bin/stat -c '%a' "$hooks_dir")" = 500 || return 125
   unexpected_hooks=$(/usr/bin/find "$hooks_dir" -mindepth 1 -print -quit) \
@@ -779,7 +1455,8 @@ PY_CONTROLLER_STDIN
       "$CQ_CONMON_SHA256" /usr/bin/conmon \
       "$CQ_PASTA_SHA256" /usr/bin/pasta \
       "$CQ_EMPTY_CONFIG_SHA256" "$containers_conf" \
-      "$CQ_EMPTY_CONFIG_SHA256" "$mounts_conf"
+      "$CQ_EMPTY_CONFIG_SHA256" "$mounts_conf" \
+      "$ownership_sha256" "$ownership"
     if [[ -n "$controller_input" ]]; then
       printf '%s  %s\n' "$controller_input_sha256" "$controller_input"
     fi
@@ -823,6 +1500,471 @@ PY_CONTROLLER_STDIN
   test "$recorded_status" -eq "$status" || return 125
   return "$status"
 }
+
+cq_record_podman_reconciliation_stop() {
+  test "$#" -eq 8 || return 125
+  local state=$1 owner=$2 store=$3 retirement_root=$4
+  local receipt_name=$5 reason=$6 evidence=$7 evidence_sha256=$8
+  /usr/bin/python3 - "$retirement_root/$receipt_name-reconciliation.json" \
+    "$state/store-retirement-reconciliation.json" "$state" "$owner" \
+    "$store" "$reason" "$evidence" "$evidence_sha256" \
+    <<'PY_STORAGE_RECONCILIATION_STOP'
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+record_path, marker_path, state, owner, store, reason, evidence, expected = sys.argv[1:]
+record_path = Path(record_path)
+marker_path = Path(marker_path)
+record = {
+    "controller_stage": "not-started",
+    "controller_status": None,
+    "engine_attempted": False,
+    "engine_status": None,
+    "evidence": {"expected_sha256": expected, "path": evidence},
+    "inventory_status": "not-attempted",
+    "outcome": "reconciliation-required",
+    "owner": owner,
+    "reason": reason,
+    "reconciliation_required": True,
+    "reset_attempted": False,
+    "schema": "io.nisavid.codiquary.podman-store-reconciliation-stop/v1",
+    "state": state,
+    "store": store,
+}
+record_bytes = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode()
+marker = {
+    "outcome": "reconciliation-required",
+    "record": str(record_path),
+    "record_sha256": hashlib.sha256(record_bytes).hexdigest(),
+    "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+}
+marker_bytes = (json.dumps(marker, indent=2, sort_keys=True) + "\n").encode()
+
+if marker_path.exists():
+    current_marker = json.loads(marker_path.read_text(encoding="utf-8"))
+    current_record_path = Path(str(current_marker.get("record")))
+    current_record = current_record_path.read_bytes()
+    current_metadata = current_record_path.lstat()
+    if (
+        not stat.S_ISREG(current_metadata.st_mode)
+        or current_record_path.is_symlink()
+        or current_record_path.resolve(strict=True) != current_record_path
+        or stat.S_IMODE(current_metadata.st_mode) != 0o400
+        or current_metadata.st_uid != os.getuid()
+        or current_marker.get("record_sha256")
+        != hashlib.sha256(current_record).hexdigest()
+    ):
+        raise SystemExit("existing Podman retirement blocker changed")
+    if record_path.exists():
+        os.chmod(record_path, 0o600)
+        record_path.write_bytes(record_bytes)
+    else:
+        with record_path.open("xb") as stream:
+            stream.write(record_bytes)
+    os.chmod(record_path, 0o400)
+    os.chmod(marker_path, 0o600)
+    marker_path.write_bytes(marker_bytes)
+    os.chmod(marker_path, 0o400)
+elif record_path.exists():
+    raise SystemExit("unmarked existing Podman retirement blocker")
+else:
+    with marker_path.open("xb") as stream:
+        stream.write(marker_bytes)
+    os.chmod(marker_path, 0o400)
+    with record_path.open("xb") as stream:
+        stream.write(record_bytes)
+    os.chmod(record_path, 0o400)
+
+for path, expected in ((record_path, record_bytes), (marker_path, marker_bytes)):
+    metadata = path.lstat()
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or path.is_symlink()
+        or path.resolve(strict=True) != path
+        or stat.S_IMODE(metadata.st_mode) != 0o400
+        or metadata.st_uid != os.getuid()
+        or path.read_bytes() != expected
+    ):
+        raise SystemExit("Podman retirement blocker publication failed")
+PY_STORAGE_RECONCILIATION_STOP
+}
+
+cq_retire_podman_state() {
+  test "$#" -eq 7 || return 125
+  local state=$1 owner=$2 store=$3 receipt_root=$4
+  local receipt_name=$5 evidence=$6 evidence_sha256=$7
+  cq_validate_podman_state "$state" "$owner" "$store" || return 125
+  [[ "$receipt_root" = /* && "$receipt_name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
+    || return 125
+  test -d "$receipt_root" && test ! -L "$receipt_root" \
+    && test "$(cd "$receipt_root" && pwd -P)" = "$receipt_root" \
+    && test "$(/usr/bin/stat -c '%u' "$receipt_root")" \
+      -eq "$(/usr/bin/id -u)" \
+    && test "$(/usr/bin/stat -c '%a' "$receipt_root")" = 700 || return 125
+  local reset_root
+  for reset_root in "$state/root" "$state/runroot"; do
+    if test "$receipt_root" = "$reset_root" \
+        || [[ "$receipt_root" = "$reset_root/"* ]]; then
+      cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+        "$state" "$receipt_name" receipt-destination-inside-reset-target \
+        "$evidence" "$evidence_sha256" || return 125
+      return 125
+    fi
+  done
+  [[ "$evidence" = /* && "$evidence_sha256" =~ ^[0-9a-f]{64}$ ]] \
+    || return 125
+
+  local initial_stop_record="$receipt_root/$receipt_name-reconciliation.json"
+  cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+    "$receipt_root" "$receipt_name" retirement-in-progress \
+    "$evidence" "$evidence_sha256" || return 125
+  cq_validate_podman_retirement_blocker \
+    "$state" "$owner" "$store" "$initial_stop_record" || return 125
+
+  local retirement_root="$receipt_root/storage-retirement"
+  for reset_root in "$state/root" "$state/runroot"; do
+    test "$retirement_root" != "$reset_root" \
+      && [[ "$retirement_root" != "$reset_root/"* ]] || return 125
+  done
+  if test -e "$retirement_root"; then
+    if ! test -d "$retirement_root" || test -L "$retirement_root" \
+        || test "$(cd "$retirement_root" && pwd -P)" != "$retirement_root" \
+        || test "$(/usr/bin/stat -c '%u' "$retirement_root")" \
+          -ne "$(/usr/bin/id -u)" \
+        || test "$(/usr/bin/stat -c '%a' "$retirement_root")" != 700; then
+      cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+        "$receipt_root" "$receipt_name" retirement-destination-unsafe \
+        "$evidence" "$evidence_sha256" || return 125
+      return 125
+    fi
+  else
+    if ! mkdir "$retirement_root" || ! chmod 700 "$retirement_root"; then
+      cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+        "$receipt_root" "$receipt_name" retirement-destination-unavailable \
+        "$evidence" "$evidence_sha256" || return 125
+      return 125
+    fi
+  fi
+  local retirement_record="$retirement_root/$receipt_name.json"
+  local stop_record="$retirement_root/$receipt_name-reconciliation.json"
+  test ! -e "$retirement_record" && test ! -e "$stop_record" || return 125
+
+  local evidence_reason
+  evidence_reason=$(/usr/bin/python3 - "$evidence" "$evidence_sha256" \
+    "$state/root" "$state/runroot" <<'PY_STORAGE_EVIDENCE_PREFLIGHT'
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+
+path = Path(sys.argv[1])
+expected = sys.argv[2]
+roots = [Path(value) for value in sys.argv[3:]]
+try:
+    metadata = path.lstat()
+except OSError:
+    print("retained-evidence-missing")
+    raise SystemExit
+try:
+    resolved = path.resolve(strict=True)
+except OSError:
+    print("retained-evidence-unsafe")
+    raise SystemExit
+if (
+    not stat.S_ISREG(metadata.st_mode)
+    or path.is_symlink()
+    or resolved != path
+    or metadata.st_uid != os.getuid()
+):
+    print("retained-evidence-unsafe")
+elif any(path == root or root in path.parents for root in roots):
+    print("retained-evidence-inside-reset-target")
+else:
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        print("retained-evidence-read-failed")
+    else:
+        if actual != expected:
+            print("retained-evidence-changed")
+PY_STORAGE_EVIDENCE_PREFLIGHT
+  ) || return 125
+  if test -n "$evidence_reason"; then
+    cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+      "$retirement_root" "$receipt_name" "$evidence_reason" \
+      "$evidence" "$evidence_sha256" || return 125
+    return 125
+  fi
+
+  local retained_evidence="$retirement_root/$receipt_name-evidence"
+  for reset_root in "$state/root" "$state/runroot"; do
+    test "$retained_evidence" != "$reset_root" \
+      && [[ "$retained_evidence" != "$reset_root/"* ]] || return 125
+  done
+  if /usr/bin/python3 - "$evidence" "$retained_evidence" \
+    "$evidence_sha256" <<'PY_STORAGE_RETAIN_EVIDENCE'
+import hashlib
+import os
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+destination = Path(sys.argv[2])
+expected = sys.argv[3]
+content = source.read_bytes()
+if hashlib.sha256(content).hexdigest() != expected:
+    raise SystemExit("retained evidence changed during retention")
+with destination.open("xb") as stream:
+    stream.write(content)
+os.chmod(destination, 0o400)
+PY_STORAGE_RETAIN_EVIDENCE
+  then
+    :
+  else
+    cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
+      "$retirement_root" "$receipt_name" retained-evidence-copy-failed \
+      "$evidence" "$evidence_sha256" || return 125
+    return 125
+  fi
+
+  local controller_status
+  local CQ_RETIREMENT_IN_PROGRESS_STATE=$state
+  local CQ_RETIREMENT_IN_PROGRESS_RECORD=$initial_stop_record
+  CQ_CONTROLLER_CURRENT_STAGE=preflight
+  CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED=false
+  if cq_oci_controller "$state" "$owner" "$store" \
+    "$receipt_root" "$receipt_name-reset" system reset --force; then
+    controller_status=0
+  else
+    controller_status=$?
+  fi
+  local controller_stage=$CQ_CONTROLLER_CURRENT_STAGE
+  local reset_attempted=$CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED
+  local engine_receipt="controller/$receipt_name-reset/receipt.sha256"
+  local controller_receipt_dir="$receipt_root/controller/$receipt_name-reset"
+  local engine_receipt_path="$receipt_root/$engine_receipt"
+  local engine_receipt_sha256= receipt_status=
+  if test "$reset_attempted" = true \
+      && test -f "$engine_receipt_path" && test ! -L "$engine_receipt_path"; then
+    engine_receipt_sha256=$(/usr/bin/sha256sum "$engine_receipt_path") \
+      || return 125
+    engine_receipt_sha256=${engine_receipt_sha256%% *}
+    receipt_status=$(cq_controller_receipt_status \
+      "$receipt_root/controller/$receipt_name-reset") || receipt_status=
+  fi
+
+  local outcome=reconciliation-required reconciliation=true reason=
+  local inventory_status=not-attempted remaining_json=null
+  local inventory_capture="$retirement_root/$receipt_name-inventory.tmp"
+  if test "$controller_status" -eq 0 && test "$receipt_status" = 0 \
+      && test "$reset_attempted" = true; then
+    if (
+      for directory in "$state/root" "$state/runroot"; do
+        if test -e "$directory"; then
+          test -d "$directory" && test ! -L "$directory" || exit 1
+          /usr/bin/find "$directory" -mindepth 1 -print || exit 1
+        fi
+      done
+    ) > "$inventory_capture"; then
+      if remaining_json=$(/usr/bin/python3 - "$state" "$inventory_capture" \
+        <<'PY_STORAGE_INVENTORY'
+import json
+from pathlib import Path
+import sys
+
+state = Path(sys.argv[1])
+lines = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+print(json.dumps(sorted(Path(line).relative_to(state).as_posix() for line in lines)))
+PY_STORAGE_INVENTORY
+      ); then
+        inventory_status=complete
+      else
+        remaining_json=null
+        inventory_status=failed
+        reason=inventory-conversion-failed
+      fi
+    else
+      inventory_status=failed
+      reason=inventory-traversal-failed
+    fi
+  elif test "$controller_stage" = preflight; then
+    reason=controller-preflight-failed
+  elif test "$controller_stage" = version; then
+    reason=controller-version-failed
+  else
+    reason=reset-failed
+  fi
+
+  if test "$inventory_status" = complete \
+      && test "$remaining_json" = '[]'; then
+    local retained_reason
+    retained_reason=$(/usr/bin/python3 - "$retained_evidence" \
+      "$evidence_sha256" "$state/root" "$state/runroot" \
+      <<'PY_STORAGE_RETAINED_STATUS'
+import hashlib
+import os
+from pathlib import Path
+import stat
+import sys
+
+path = Path(sys.argv[1])
+expected = sys.argv[2]
+roots = [Path(value) for value in sys.argv[3:]]
+try:
+    metadata = path.lstat()
+    resolved = path.resolve(strict=True)
+except OSError:
+    print("retained-evidence-post-reset-missing")
+else:
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or path.is_symlink()
+        or resolved != path
+        or metadata.st_uid != os.getuid()
+        or stat.S_IMODE(metadata.st_mode) != 0o400
+        or any(path == root or root in path.parents for root in roots)
+    ):
+        print("retained-evidence-post-reset-unsafe")
+    else:
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            print("retained-evidence-post-reset-read-failed")
+        else:
+            if actual != expected:
+                print("retained-evidence-post-reset-changed")
+PY_STORAGE_RETAINED_STATUS
+    ) || return 125
+    if test -z "$retained_reason"; then
+      outcome=retired
+      reconciliation=false
+      reason=
+    else
+      reason=$retained_reason
+    fi
+  fi
+  if test "$inventory_status" = complete \
+      && test "$remaining_json" != '[]'; then
+    reason=owned-resources-remain
+  fi
+
+  /usr/bin/python3 - "$retirement_record" "$state" "$owner" "$store" \
+    "$retained_evidence" "$evidence_sha256" "$engine_receipt" \
+    "$engine_receipt_sha256" "$controller_stage" "$controller_status" \
+    "$reset_attempted" "$receipt_status" "$outcome" "$reconciliation" \
+    "$inventory_status" "$remaining_json" "$reason" \
+    <<'PY_STORAGE_RETIREMENT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, state_raw, owner, store, evidence, evidence_sha256,
+    engine_receipt, engine_receipt_sha256, controller_stage,
+    controller_status, reset_attempted, engine_status, outcome,
+    reconciliation, inventory_status, remaining_json, reason,
+) = sys.argv[1:]
+state = Path(state_raw)
+record = {
+    "controller_stage": controller_stage,
+    "controller_status": int(controller_status),
+    "driver": "overlay",
+    "engine_attempted": reset_attempted == "true",
+    "engine_receipt": engine_receipt if engine_receipt_sha256 else None,
+    "engine_receipt_sha256": engine_receipt_sha256 or None,
+    "engine_status": int(engine_status) if engine_status else None,
+    "evidence": {"path": evidence, "sha256": evidence_sha256},
+    "inventory_status": inventory_status,
+    "outcome": outcome,
+    "owner": owner,
+    "reason": reason or None,
+    "reconciliation_required": reconciliation == "true",
+    "reset_attempted": reset_attempted == "true",
+    "remaining_owned_resources": json.loads(remaining_json),
+    "root": str(state / "root"),
+    "runroot": str(state / "runroot"),
+    "schema": "io.nisavid.codiquary.podman-store-retirement/v1",
+    "state": str(state),
+    "store": store,
+}
+with Path(output).open("x", encoding="utf-8") as stream:
+    stream.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+PY_STORAGE_RETIREMENT
+  test ! -e "$inventory_capture" \
+    || /usr/bin/rm -- "$inventory_capture" || return 125
+  chmod 400 "$retirement_record" || return 125
+  local retirement_record_sha256
+  retirement_record_sha256=$(/usr/bin/sha256sum "$retirement_record") \
+    || return 125
+  retirement_record_sha256=${retirement_record_sha256%% *}
+  local marker
+  if test "$outcome" = retired; then
+    marker="$state/store-retired.json"
+  else
+    marker="$state/store-retirement-reconciliation.json"
+  fi
+  /usr/bin/python3 - "$marker" "$outcome" "$retirement_record" \
+    "$retirement_record_sha256" <<'PY_STORAGE_RETIREMENT_MARKER'
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+output, outcome, record, record_sha256 = sys.argv[1:]
+path = Path(output)
+expected = {
+    "outcome": outcome,
+    "record": record,
+    "record_sha256": record_sha256,
+    "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+}
+content = (json.dumps(expected, indent=2, sort_keys=True) + "\n").encode()
+if path.exists():
+    os.chmod(path, 0o600)
+    path.write_bytes(content)
+else:
+    with path.open("xb") as stream:
+        stream.write(content)
+PY_STORAGE_RETIREMENT_MARKER
+  chmod 400 "$marker" || return 125
+  /usr/bin/python3 - "$marker" "$outcome" "$retirement_record" \
+    "$retirement_record_sha256" <<'PY_STORAGE_RETIREMENT_MARKER_STATUS' \
+    || return 125
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+path = Path(sys.argv[1])
+metadata = path.lstat()
+expected = {
+    "outcome": sys.argv[2],
+    "record": sys.argv[3],
+    "record_sha256": sys.argv[4],
+    "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+}
+if (
+    not stat.S_ISREG(metadata.st_mode)
+    or path.is_symlink()
+    or path.resolve(strict=True) != path
+    or stat.S_IMODE(metadata.st_mode) != 0o400
+    or metadata.st_uid != os.getuid()
+    or json.loads(path.read_text(encoding="utf-8")) != expected
+):
+    raise SystemExit("Podman retirement marker publication failed")
+PY_STORAGE_RETIREMENT_MARKER_STATUS
+  test "$outcome" = retired || return 125
+  cq_storage_retirement_status "$retirement_record" "$owner" - || return 125
+  /usr/bin/rm -- "$state/store-retirement-reconciliation.json" || return 125
+  cq_storage_retirement_status "$retirement_record" "$owner" - || return 125
+}
 ```
 
 ### Preserve the task lifecycle
@@ -846,6 +1988,59 @@ observation and completion consume that process receipt and fail closed on a
 missing, malformed, changed, reused, or surviving identity.
 Use fresh controller, phase, boundary, and receipt state for the corrected
 replay, and renew every affected source, runtime, receipt, and review identity.
+
+Acquisition, construction, and execution stores use the closed transition
+sequence acquisition-to-construction-to-executor. The fixed storage parent
+must already be a canonical nonsymlink directory owned by the invoking UID
+with mode 0700. Preserve the phase's small manifests, digests, logs,
+identities, and controller receipts, then call `cq_retire_podman_state` with
+their exact retained-evidence digest. Before its first fallible retirement
+mutation, retirement authenticates the receipt root and publishes a mode-0400
+reconciliation record with a matching mode-0400 state-local marker. If that
+blocker cannot be established and authenticated, retirement returns before
+creating the retirement directory, copying evidence, or invoking an adapter.
+The blocker remains authoritative while retirement authenticates the retained-
+copy destination outside root and runroot, copies the evidence, verifies the
+retained digest, and then uses the same explicit overlay root, runroot, owner,
+store, and closed environment for
+`system reset --force`. Its mode-0400 record names the controller stage and
+status, whether reset and the engine were attempted, the engine receipt and
+status when observed, the complete inventory result, the outcome, remaining
+owned resources, and retained evidence. Retirement reauthenticates the
+retained copy after reset and authenticates the completed record and final
+marker while the early blocker remains. A successful retirement removes the
+early marker only after that validation and then revalidates the terminal
+marker. A reconciliation result retains its authenticated state-local marker.
+Only an authenticated, unconsumed
+predecessor record with a successful reset and complete empty inventory
+permits its exact successor. Construction and executor begin with an
+authenticated mode-0400 unready record and a private version-2 ownership
+record. Preparation writes, modes, and authenticates the predecessor's
+successor marker, reauthenticates the retirement record and private ownership
+record, and completes every fallible transition validation while the
+authenticated unready state still blocks use. It then publishes ownership and
+removes the unready record as the final commit boundary before returning. A
+writer, mode, or authentication failure publishes
+no usable successor; the durable unready record blocks validation, controller
+use, retirement, and later allocation before any engine action.
+Missing, changed, unreadable, unsafe, or inside-store evidence; unsafe receipt
+placement; failed retention or reset; incomplete inventory traversal or
+conversion; failed post-reset retention; remaining resources; wrong
+successors; and consumed predecessors create a durable reconciliation stop
+and grant no successor allocation. Validate the executor's terminal
+retirement without inventing a successor. The executor can remain for the
+next accepted Tough phase, but the final accepted phase must use the same
+retirement path at end of use.
+
+Disposable version-1 ownership records remain historical bytes. Do not upgrade,
+rebind, or reuse them as version-2 transition evidence.
+
+Receipt placement inside root or runroot leaves its record in the authenticated
+state, outside both reset targets. An unsafe storage-retirement child under an
+authenticated receipt parent leaves its record in that parent. The controller
+does not follow, repair, or write the rejected child. When neither location is
+safe and owned, retirement reports the inability without claiming a durable
+record.
 
 From the repository root, check the controller environment and receipt
 lifecycle with inert external adapters and a new scratch directory:
@@ -880,8 +2075,10 @@ set -euo pipefail
 
 CQ_EXPECTED_REVISION=${CQ_EXPECTED_REVISION:?set the reviewed Git revision}
 CQ_EXPECTED_GUIDE_SHA256=${CQ_EXPECTED_GUIDE_SHA256:?set the reviewed guide SHA-256}
+CQ_STORAGE_OWNER=${CQ_STORAGE_OWNER:?set the receipt-safe task storage owner}
 [[ "$CQ_EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
 [[ "$CQ_EXPECTED_GUIDE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$CQ_STORAGE_OWNER" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]
 CQ_REPO=$(git rev-parse --show-toplevel)
 CQ_GUIDE="$CQ_REPO/docs/agents/replay-exact-target-tough-proof.md"
 CQ_OBSERVED_REVISION=$(git -C "$CQ_REPO" rev-parse --verify HEAD)
@@ -900,7 +2097,7 @@ CQ_ACQ="$CQ_RESTORATION_ROOT/executor-inputs"
 CQ_BASE_ARCHIVE_ROOT="$CQ_RESTORATION_ROOT/base-archive"
 CQ_BASE_ARCHIVE="$CQ_BASE_ARCHIVE_ROOT/base.oci.tar"
 CQ_BASE_IDENTITY="$CQ_BASE_ARCHIVE_ROOT/base-oci-identity.json"
-CQ_ACQ_STATE="$CQ_RESTORATION_ROOT/podman-acquisition-state"
+CQ_ACQ_STATE="$CQ_PODMAN_STORAGE_PARENT/$CQ_STORAGE_OWNER/acquisition"
 CQ_ACQ_EVIDENCE="$CQ_RESTORATION_ROOT/acquisition-evidence"
 CQ_ACQ_CONTROLLER="$CQ_ACQ_EVIDENCE/host-only-controller"
 CQ_ACQ_LOGS="$CQ_ACQ_EVIDENCE/logs"
@@ -913,6 +2110,16 @@ test -d "$CQ_RESTORATION_PARENT" && test ! -L "$CQ_RESTORATION_PARENT"
 test "$(cd "$CQ_RESTORATION_PARENT" && pwd -P)" = \
   "$CQ_RESTORATION_PARENT"
 test ! -e "$CQ_RESTORATION_ROOT"
+if test ! -e "$CQ_PODMAN_STORAGE_PARENT"; then
+  mkdir "$CQ_PODMAN_STORAGE_PARENT"
+  chmod 700 "$CQ_PODMAN_STORAGE_PARENT"
+fi
+test -d "$CQ_PODMAN_STORAGE_PARENT" && test ! -L "$CQ_PODMAN_STORAGE_PARENT"
+test "$(cd "$CQ_PODMAN_STORAGE_PARENT" && pwd -P)" = \
+  "$CQ_PODMAN_STORAGE_PARENT"
+test "$(stat -c '%u' "$CQ_PODMAN_STORAGE_PARENT")" = "$(id -u)"
+test "$(stat -c '%a' "$CQ_PODMAN_STORAGE_PARENT")" = 700
+cq_validate_podman_storage_parent
 mkdir -p \
   "$CQ_INPUTS/github-awslabs-tough" \
   "$CQ_INPUTS/crate-sequoia-openpgp" \
@@ -928,7 +2135,8 @@ printf 'revision\t%s\nguide_sha256\t%s\n' \
   > "$CQ_ACQ_EVIDENCE/source-binding.tsv"
 CQ_ACQ_SOURCE_BINDING_SHA256=$(sha256sum \
   "$CQ_ACQ_EVIDENCE/source-binding.tsv" | awk '{print $1}')
-cq_prepare_podman_state "$CQ_ACQ_STATE"
+cq_prepare_podman_state \
+  "$CQ_ACQ_STATE" "$CQ_STORAGE_OWNER" acquisition -
 
 cq_download_public() {
   test "$#" -eq 3 || return 1
@@ -1529,11 +2737,13 @@ PY_BASE_ARCHIVE_SHA256
 )
 [[ "$CQ_BASE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
 
-cq_oci_controller "$CQ_ACQ_STATE" "$CQ_ACQ_CONTROLLER" base-load \
+cq_oci_controller "$CQ_ACQ_STATE" "$CQ_STORAGE_OWNER" acquisition \
+  "$CQ_ACQ_CONTROLLER" base-load \
   --controller-input "$CQ_BASE_ARCHIVE" "$CQ_BASE_ARCHIVE_SHA256" \
   load --input "$CQ_BASE_ARCHIVE" \
   >"$CQ_ACQ_LOGS/base-load.log" 2>&1
-cq_oci_controller "$CQ_ACQ_STATE" "$CQ_ACQ_CONTROLLER" base-inspect \
+cq_oci_controller "$CQ_ACQ_STATE" "$CQ_STORAGE_OWNER" acquisition \
+  "$CQ_ACQ_CONTROLLER" base-inspect \
   image inspect "$CQ_BASE" \
   >"$CQ_ACQ/base-image-inspect.json"
 
@@ -1575,7 +2785,8 @@ CQ_EMPTY_STDIN="$CQ_ACQ_EVIDENCE/empty-stdin"
 chmod 400 "$CQ_EMPTY_STDIN"
 # The single-quoted program expands in the container.
 # shellcheck disable=SC2016
-cq_oci_controller "$CQ_ACQ_STATE" "$CQ_ACQ_CONTROLLER" debian-acquisition \
+cq_oci_controller "$CQ_ACQ_STATE" "$CQ_STORAGE_OWNER" acquisition \
+  "$CQ_ACQ_CONTROLLER" debian-acquisition \
   --controller-stdin "$CQ_EMPTY_STDIN" "$CQ_EMPTY_CONFIG_SHA256" \
   run --rm --pull=never --network=pasta \
   --security-opt=no-new-privileges \
@@ -1825,6 +3036,13 @@ done
     "$CQ_ACQ_SOURCE_BINDING_SHA256  acquisition-evidence/source-binding.tsv" \
     acquisition-evidence/restoration-files.sha256
 )
+CQ_ACQ_RETIREMENT_EVIDENCE_SHA256=$(sha256sum \
+  "$CQ_ACQ_EVIDENCE/restoration-files.sha256" | awk '{print $1}')
+cq_retire_podman_state \
+  "$CQ_ACQ_STATE" "$CQ_STORAGE_OWNER" acquisition \
+  "$CQ_ACQ_CONTROLLER" acquisition \
+  "$CQ_ACQ_EVIDENCE/restoration-files.sha256" \
+  "$CQ_ACQ_RETIREMENT_EVIDENCE_SHA256"
 ```
 
 The 40 committed executor-input entries have three evidence classes. The fixed
@@ -1881,9 +3099,11 @@ set -euo pipefail
 CQ_EXPECTED_REVISION=${CQ_EXPECTED_REVISION:?set the reviewed Git revision}
 CQ_EXPECTED_GUIDE_SHA256=${CQ_EXPECTED_GUIDE_SHA256:?set the reviewed guide SHA-256}
 CQ_EXPECTED_ACQUISITION_MANIFEST_SHA256=${CQ_EXPECTED_ACQUISITION_MANIFEST_SHA256:?set the reviewed acquisition-manifest SHA-256}
+CQ_STORAGE_OWNER=${CQ_STORAGE_OWNER:?set the same receipt-safe task storage owner}
 [[ "$CQ_EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
 [[ "$CQ_EXPECTED_GUIDE_SHA256" =~ ^[0-9a-f]{64}$ ]]
 [[ "$CQ_EXPECTED_ACQUISITION_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$CQ_STORAGE_OWNER" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]
 CQ_REPO=$(git rev-parse --show-toplevel)
 CQ_GUIDE="$CQ_REPO/docs/agents/replay-exact-target-tough-proof.md"
 CQ_OBSERVED_REVISION=$(git -C "$CQ_REPO" rev-parse --verify HEAD)
@@ -1901,7 +3121,7 @@ CQ_BASE_ARCHIVE_ROOT=${CQ_BASE_ARCHIVE_ROOT:?set the reviewed base-archive direc
 CQ_BASE_ARCHIVE="$CQ_BASE_ARCHIVE_ROOT/base.oci.tar"
 CQ_BASE_IDENTITY="$CQ_BASE_ARCHIVE_ROOT/base-oci-identity.json"
 CQ_BUILD=${CQ_BUILD:?set a fresh task-owned executor-build directory}
-CQ_BUILD_STATE=${CQ_BUILD_STATE:?set a fresh task-owned Podman build-state directory}
+CQ_BUILD_STATE="$CQ_PODMAN_STORAGE_PARENT/$CQ_STORAGE_OWNER/construction"
 CQ_BUILD_EVIDENCE=${CQ_BUILD_EVIDENCE:?set a fresh task-owned build-evidence directory}
 CQ_BASE=docker.io/library/rust@sha256:cdb2da72943ec036bf0c731ef5ac9e5fb2b1d17d3a9256a581bad64cf6fc093d
 CQ_TAG=localhost/codiquary-tough-proof:cycle-3-reviewed-source
@@ -1933,6 +3153,9 @@ cmp -s \
   sha256sum --check --strict acquisition-evidence/restoration-files.sha256
 )
 CQ_ACQ_CONTROLLER="$CQ_ACQ_EVIDENCE/host-only-controller"
+CQ_ACQ_RETIREMENT="$CQ_ACQ_CONTROLLER/storage-retirement/acquisition.json"
+cq_storage_retirement_status \
+  "$CQ_ACQ_RETIREMENT" "$CQ_STORAGE_OWNER" "$CQ_BUILD_STATE"
 for receipt in "base-load" "base-inspect" "debian-acquisition"; do
   test "$(cq_controller_receipt_status \
     "$CQ_ACQ_CONTROLLER/controller/$receipt")" -eq 0
@@ -1953,7 +3176,9 @@ printf '%s  %s\n' \
   > "$CQ_BUILD_EVIDENCE/acquisition-manifest.sha256"
 sha256sum --check --strict \
   "$CQ_BUILD_EVIDENCE/acquisition-manifest.sha256"
-cq_prepare_podman_state "$CQ_BUILD_STATE"
+cq_prepare_podman_state \
+  "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_ACQ_RETIREMENT"
 
 python3 - "$CQ_BUILD/context" "$CQ_BUILD_STATE" "$CQ_BASE_ARCHIVE_ROOT" \
   "$CQ_BUILD_EVIDENCE/host-only-controller" <<'PY'
@@ -2230,12 +3455,14 @@ PY_BUILD_BASE_ARCHIVE_SHA256
 )
 [[ "$CQ_BASE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
 
-cq_oci_controller "$CQ_BUILD_STATE" "$CQ_BUILD_CONTROLLER" base-load \
+cq_oci_controller "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" base-load \
   --controller-input "$CQ_BASE_ARCHIVE" "$CQ_BASE_ARCHIVE_SHA256" \
   load \
   --input "$CQ_BASE_ARCHIVE" \
   > "$CQ_BUILD_EVIDENCE/base-load.txt"
-cq_oci_controller "$CQ_BUILD_STATE" "$CQ_BUILD_CONTROLLER" base-inspect \
+cq_oci_controller "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" base-inspect \
   image inspect "$CQ_BASE" \
   > "$CQ_BUILD_EVIDENCE/base-after-load.json"
 python3 -I - "$CQ_BUILD_EVIDENCE/base-after-load.json" \
@@ -2259,16 +3486,19 @@ if image["RootFS"]["Layers"] != identity["diff_ids"]:
     raise SystemExit("build base rootfs mismatch")
 PY_BUILD_BASE_INSPECT
 
-cq_oci_controller "$CQ_BUILD_STATE" "$CQ_BUILD_CONTROLLER" \
+cq_oci_controller "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" \
   derived-offline-build build \
   --network=none --pull=never --platform linux/amd64 \
   --file "$CQ_BUILD/context/Containerfile" \
   --tag "$CQ_TAG" "$CQ_BUILD/context" \
   > "$CQ_BUILD_EVIDENCE/offline-build.txt" 2>&1
-cq_oci_controller "$CQ_BUILD_STATE" "$CQ_BUILD_CONTROLLER" \
+cq_oci_controller "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" \
   derived-inspect image inspect "$CQ_TAG" \
   > "$CQ_BUILD_EVIDENCE/derived-build-inspect.json"
-cq_oci_controller "$CQ_BUILD_STATE" "$CQ_BUILD_CONTROLLER" derived-save \
+cq_oci_controller "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" derived-save \
   save --format oci-archive \
   --output "$CQ_BUILD_EVIDENCE/executor.oci.tar" "$CQ_TAG"
 
@@ -2344,6 +3574,13 @@ sha256sum \
   "$CQ_BUILD_CONTROLLER/controller/derived-inspect/receipt.sha256" \
   "$CQ_BUILD_CONTROLLER/controller/derived-save/receipt.sha256" \
   > "$CQ_BUILD_EVIDENCE/executor-build-evidence.sha256"
+CQ_BUILD_RETIREMENT_EVIDENCE_SHA256=$(sha256sum \
+  "$CQ_BUILD_EVIDENCE/executor-build-evidence.sha256" | awk '{print $1}')
+cq_retire_podman_state \
+  "$CQ_BUILD_STATE" "$CQ_STORAGE_OWNER" construction \
+  "$CQ_BUILD_CONTROLLER" construction \
+  "$CQ_BUILD_EVIDENCE/executor-build-evidence.sha256" \
+  "$CQ_BUILD_RETIREMENT_EVIDENCE_SHA256"
 ```
 
 The tag in that procedure is only a build-time locator. It is never an
@@ -2361,7 +3598,8 @@ an assumed output digest, or an unreviewed local image ID is insufficient.
 The executing host is also fixed for the admitted Linux observation. Immediately
 before every container, rehash `/usr/bin/podman`, `/usr/bin/crun`,
 `/usr/bin/conmon`, and `/usr/bin/pasta` against the reviewed runtime receipt.
-The current selection is Podman 6.1.0 with crun 1.29.1, task-owned VFS state,
+The proposed selection is Podman 6.1.0 with crun 1.29.1 and task-owned native
+overlay state under `/var/tmp`. Runtime admission remains pending. It uses
 `cgroupfs`, and the `file` event backend. A changed binary, runtime selection,
 helper, image digest, or Podman state stops the run and renews review.
 
@@ -2843,19 +4081,27 @@ set -euo pipefail
 CQ_EXECUTOR_ARCHIVE=${CQ_EXECUTOR_ARCHIVE:?set the reviewed executor.oci.tar path}
 CQ_EXECUTOR_IDENTITY=${CQ_EXECUTOR_IDENTITY:?set the reviewed derived-oci-identity.json path}
 CQ_EXECUTOR_IDENTITY_SHA256=${CQ_EXECUTOR_IDENTITY_SHA256:?set its reviewed SHA-256}
-CQ_EXECUTION_STATE=${CQ_EXECUTION_STATE:?set a fresh task-owned Podman execution-state directory}
+CQ_STORAGE_OWNER=${CQ_STORAGE_OWNER:?set the same receipt-safe task storage owner}
+CQ_EXECUTION_STORE=executor
+CQ_EXECUTION_STATE="$CQ_PODMAN_STORAGE_PARENT/$CQ_STORAGE_OWNER/$CQ_EXECUTION_STORE"
+CQ_BUILD_RETIREMENT=${CQ_BUILD_RETIREMENT:?set the reviewed construction-retirement record}
 CQ_BOUNDARY_EVIDENCE=${CQ_BOUNDARY_EVIDENCE:?set a fresh host-only boundary-receipt directory}
 
 test -f "$CQ_EXECUTOR_ARCHIVE"
 test -f "$CQ_EXECUTOR_IDENTITY"
 [[ "$CQ_EXECUTOR_IDENTITY_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$CQ_STORAGE_OWNER" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]
 printf '%s  %s\n' "$CQ_EXECUTOR_IDENTITY_SHA256" "$CQ_EXECUTOR_IDENTITY" \
   | sha256sum -c -
 test ! -e "$CQ_EXECUTION_STATE"
 test ! -e "$CQ_BOUNDARY_EVIDENCE"
+cq_storage_retirement_status \
+  "$CQ_BUILD_RETIREMENT" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STATE"
 mkdir -p "$CQ_BOUNDARY_EVIDENCE"
 chmod 700 "$CQ_BOUNDARY_EVIDENCE"
-cq_prepare_podman_state "$CQ_EXECUTION_STATE"
+cq_prepare_podman_state \
+  "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" \
+  "$CQ_BUILD_RETIREMENT"
 
 CQ_EXECUTOR_IDENTITY_BINDING=$(python3 - "$CQ_EXECUTOR_ARCHIVE" \
   "$CQ_EXECUTOR_IDENTITY" <<'PY'
@@ -2893,12 +4139,12 @@ read -r CQ_EXECUTOR_ARCHIVE_SHA256 CQ_EXECUTOR_CONFIG_SHA256 \
 [[ "$CQ_EXECUTOR_CONFIG_SHA256" =~ ^[0-9a-f]{64}$ ]]
 CQ_EXECUTOR_IMAGE_ID="sha256:$CQ_EXECUTOR_CONFIG_SHA256"
 
-cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
   executor-load \
   --controller-input "$CQ_EXECUTOR_ARCHIVE" "$CQ_EXECUTOR_ARCHIVE_SHA256" \
   load --input "$CQ_EXECUTOR_ARCHIVE" \
   > "$CQ_BOUNDARY_EVIDENCE/load.txt"
-cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
   executor-load-inspect image inspect \
   "$CQ_EXECUTOR_IMAGE_ID" \
   > "$CQ_BOUNDARY_EVIDENCE/load-image-inspect.json"
@@ -2938,6 +4184,8 @@ CQ_CARGO_INVENTORY=${CQ_CARGO_INVENTORY:?set the reviewed Cargo-home inventory J
 CQ_CARGO_INVENTORY_SHA256=${CQ_CARGO_INVENTORY_SHA256:?set its reviewed SHA-256}
 CQ_PHASE_STATE_ROOT=${CQ_PHASE_STATE_ROOT:?set a fresh empty task-owned phase-state directory}
 CQ_EXECUTION_STATE=${CQ_EXECUTION_STATE:?set the admitted Podman execution-state directory}
+CQ_STORAGE_OWNER=${CQ_STORAGE_OWNER:?set the receipt-safe task storage owner}
+CQ_EXECUTION_STORE=${CQ_EXECUTION_STORE:?set the admitted Podman store name}
 CQ_BOUNDARY_EVIDENCE=${CQ_BOUNDARY_EVIDENCE:?set the host-only boundary-receipt directory}
 CQ_EXECUTOR_IDENTITY=${CQ_EXECUTOR_IDENTITY:?set the reviewed derived-oci-identity.json path}
 CQ_EXECUTOR_IDENTITY_SHA256=${CQ_EXECUTOR_IDENTITY_SHA256:?set its reviewed SHA-256}
@@ -2957,6 +4205,10 @@ done
   ! -L "$CQ_SECCOMP_PROFILE" ]]
 [[ "$CQ_EXECUTOR_IDENTITY_SHA256" =~ ^[0-9a-f]{64}$ ]]
 [[ "$CQ_CARGO_INVENTORY_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$CQ_STORAGE_OWNER" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]
+[[ "$CQ_EXECUTION_STORE" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]]
+cq_validate_podman_state \
+  "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE"
 printf '%s  %s\n' \
   "$CQ_EXECUTOR_IDENTITY_SHA256" "$CQ_EXECUTOR_IDENTITY" \
   "$CQ_CARGO_INVENTORY_SHA256" "$CQ_CARGO_INVENTORY" \
@@ -3019,7 +4271,8 @@ readonly CQ_EXECUTOR_IDENTITY_SHA256
 readonly CQ_CARGO_HOME CQ_CARGO_INVENTORY CQ_CARGO_INVENTORY_SHA256
 readonly CQ_SECCOMP_PROFILE CQ_SECCOMP_SHA256
 readonly CQ_PHASE_STATE_ROOT
-readonly CQ_EXECUTION_STATE CQ_BOUNDARY_EVIDENCE
+readonly CQ_EXECUTION_STATE CQ_STORAGE_OWNER CQ_EXECUTION_STORE
+readonly CQ_BOUNDARY_EVIDENCE
 readonly CQ_PROOF_LOCK_SHA256 CQ_TOUGH_LOCK_SHA256
 readonly CQ_RUST_TOOLCHAIN_BIN CQ_NATIVE_PATH CQ_LIBCLANG_PATH CQ_RUST_TARGET
 ```
@@ -3262,7 +4515,7 @@ PY_OWNERSHIP
     fi
 
     local cleanup_call_status
-    if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+    if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
       "$CQ_PHASE-remove" container rm "$container_id" \
       > "$cleanup_stdout" 2> "$cleanup_stderr"; then
       cleanup_call_status=0
@@ -3421,7 +4674,7 @@ PY_INVENTORY
   local image_receipt="$phase_boundary/image-inspect.json"
   local image_stderr="$phase_boundary/image-inspect-stderr.txt"
   local image_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-image-inspect" image inspect "$CQ_EXECUTOR_IMAGE_ID" \
     > "$image_receipt" 2> "$image_stderr"; then
     image_call_status=0
@@ -4111,7 +5364,7 @@ PY_NETWORK
   local create_stderr="$phase_boundary/container-create-stderr.txt"
   local create_call_status
   cleanup_armed=1
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-create" \
     --controller-input "$CQ_SECCOMP_PROFILE" "$CQ_SECCOMP_SHA256" \
     "${create_arguments[@]}" \
@@ -4134,7 +5387,7 @@ PY_NETWORK
   local created_inspect="$phase_boundary/container-created-inspect.json"
   local created_inspect_stderr="$phase_boundary/container-created-inspect-stderr.txt"
   local created_inspect_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-created-inspect" container inspect "$container_id" \
     > "$created_inspect" 2> "$created_inspect_stderr"; then
     created_inspect_call_status=0
@@ -4250,7 +5503,7 @@ PY_DECLARED_MOUNTS
   local init_stdout="$phase_boundary/container-init.txt"
   local init_stderr="$phase_boundary/container-init-stderr.txt"
   local init_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-init" container init "$container_id" \
     > "$init_stdout" 2> "$init_stderr"; then
     init_call_status=0
@@ -4266,7 +5519,7 @@ PY_DECLARED_MOUNTS
   local initialized_inspect="$phase_boundary/container-initialized-inspect.json"
   local initialized_inspect_stderr="$phase_boundary/container-initialized-inspect-stderr.txt"
   local initialized_inspect_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-initialized-inspect" container inspect "$container_id" \
     > "$initialized_inspect" 2> "$initialized_inspect_stderr"; then
     initialized_inspect_call_status=0
@@ -4567,7 +5820,7 @@ inspection = json.loads(inspection_path.read_text(encoding="utf-8"))
 if len(inspection) != 1 or inspection[0].get("Id") != container_id:
     fail("source observation is not bound to the initialized container")
 container = inspection[0]
-if container.get("GraphDriver", {}).get("Name") != "vfs":
+if container.get("GraphDriver", {}).get("Name") != "overlay":
     fail("source observation storage driver changed")
 state = container.get("State")
 if not isinstance(state, dict):
@@ -4584,7 +5837,7 @@ if (
     fail("source observation has invalid process PIDs")
 
 expected_userdata = (
-    execution_state / "root" / "vfs-containers" / container_id / "userdata"
+    execution_state / "root" / "overlay-containers" / container_id / "userdata"
 )
 expected_oci_path = expected_userdata / "config.json"
 raw_oci_path = container.get("OCIConfigPath")
@@ -4622,7 +5875,7 @@ if (
 expected_pidfile = (
     execution_state
     / "runroot"
-    / "vfs-containers"
+    / "overlay-containers"
     / container_id
     / "userdata"
     / "conmon.pid"
@@ -5893,7 +7146,7 @@ PY_START_STDIN
   local start_call_status
   (
     local held_controller_status
-    if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+    if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
       "$CQ_PHASE-start" \
       --controller-stdin-stream \
       "$start_stdin_fifo" "$start_stdin" "$start_stdin_sha256" \
@@ -6099,7 +7352,7 @@ PY_START_CONTROLLER_IDENTITY
   local exit_inspect="$phase_boundary/container-exit-inspect.json"
   local exit_inspect_stderr="$phase_boundary/container-exit-inspect-stderr.txt"
   local exit_inspect_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-exit-inspect" container inspect "$container_id" \
     > "$exit_inspect" 2> "$exit_inspect_stderr"; then
     exit_inspect_call_status=0
@@ -6184,7 +7437,7 @@ PY_EXIT_STATE
   local wait_stdout="$phase_boundary/container-wait.txt"
   local wait_stderr="$phase_boundary/container-wait-stderr.txt"
   local wait_call_status
-  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_BOUNDARY_EVIDENCE" \
+  if cq_oci_controller "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" "$CQ_BOUNDARY_EVIDENCE" \
     "$CQ_PHASE-wait" wait --condition=exited "$container_id" \
     > "$wait_stdout" 2> "$wait_stderr"; then
     wait_call_status=0
@@ -6906,6 +8159,36 @@ boundary, or evidence dependency invalidates every affected later gate.
    that revision. Hosted macOS requires its separate native tool, SDK, libclang,
    cache, offline-boundary, replay, and checksum observations before any
    cross-platform conclusion.
+
+After the final Linux replay, preserve and authenticate every phase snapshot,
+controller receipt, boundary manifest, source identity, and final replay result
+before retiring the executor store. Point `CQ_EXECUTOR_RETIREMENT_EVIDENCE` at
+the retained checksum manifest that covers those bytes; it must live outside
+the executor state. Retirement is an exact owned-store operation, not a general
+Podman cleanup:
+
+```sh
+CQ_EXECUTOR_RETIREMENT_EVIDENCE=${CQ_EXECUTOR_RETIREMENT_EVIDENCE:?set the retained end-of-use checksum manifest}
+test -f "$CQ_EXECUTOR_RETIREMENT_EVIDENCE"
+test ! -L "$CQ_EXECUTOR_RETIREMENT_EVIDENCE"
+CQ_EXECUTOR_RETIREMENT_EVIDENCE_SHA256=$(sha256sum \
+  "$CQ_EXECUTOR_RETIREMENT_EVIDENCE" | awk '{print $1}')
+cq_retire_podman_state \
+  "$CQ_EXECUTION_STATE" "$CQ_STORAGE_OWNER" "$CQ_EXECUTION_STORE" \
+  "$CQ_BOUNDARY_EVIDENCE" executor-end-of-use \
+  "$CQ_EXECUTOR_RETIREMENT_EVIDENCE" \
+  "$CQ_EXECUTOR_RETIREMENT_EVIDENCE_SHA256"
+test -f \
+  "$CQ_BOUNDARY_EVIDENCE/storage-retirement/executor-end-of-use.json"
+test -f "$CQ_EXECUTION_STATE/store-retired.json"
+```
+
+If evidence cannot be retained and authenticated, reset fails, inventory is
+incomplete, any owned root or runroot entry remains, or the receipt cannot be
+authenticated, the controller records `reconciliation-required` and stops.
+Keep that state and its evidence for explicit reconciliation. Never remove a
+foreign path, an unmarked default store, or retained evidence to force a clean
+result.
 
 This correction adds no synthetic child-`125` proof case. The retained-state,
 successful-wait, and inspected-error branch is available for source review; a

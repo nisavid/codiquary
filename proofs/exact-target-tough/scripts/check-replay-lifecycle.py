@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 
@@ -48,7 +49,7 @@ def run_owned(command: list[str], work: Path) -> subprocess.CompletedProcess[byt
         stderr=subprocess.PIPE,
     )
     try:
-        stdout, stderr = process.communicate(timeout=30)
+        stdout, stderr = process.communicate(timeout=90)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         stdout, stderr = process.communicate()
@@ -98,8 +99,16 @@ if start < 0 or end < 0:
 controller = guide[start:end]
 received_controller_sha256 = hashlib.sha256(controller.encode()).hexdigest()
 accepted_controllers = {
-    "fe30cf9ed9067070532dcc043548cdb624a7fc66e5ddfd49a7b53b260ef43fe6",
-    "f9326942c9e416f11bdb02b7323e203838fd83fe516af44693ce11b339e83272",
+    "f5fbd74532eac54c3d304ba94cbd95ba01abed5e84dcb4b5b000fdb601462af5",
+    "c90a7657858f7d6aa67894a496299bae4c00fbbb2e103e973872eee1d60757c1",
+    "fd9eb68f0bdd56abe2d5f58d28be4d40edc05c1a443fb3068cccd79924de3bd1",
+    "790c99455ce645c11eb6806b015b250f5af91253f1baf43e56eb26b2b0bdd61d",
+    "0c0b730c75d8b0036f17c7ce305299bba054fd1da7dc49e00b8d921d2ed9b28b",
+    "b8ff4d268f9114ac612f34a2f224efd1f2ac12aa940661fd39122f923515b728",
+    "b72b3a7284eec2d14326af4c5d917907cf62ea0144c7fb972a47855ea1679d52",
+    "17408de34b010f16aed499b29d97f368ae95a4b38737bd51e48c0e4168d7c968",
+    "789a93a563a99baaf32148094707a756495a035a7b648d0d45530c2f3d67007b",
+    "3eb8928d0e4da3cd2749f0f3833c06912c563f98a403aacc5ec0bec983422634",
 }
 if received_controller_sha256 not in accepted_controllers:
     fail("controller bytes differ from the reviewed final or no-pause-removed form")
@@ -107,6 +116,15 @@ if received_controller_sha256 not in accepted_controllers:
 for forbidden in ("/proc/", "/usr/bin/kill", "systemctl", "system migrate"):
     if forbidden in controller:
         fail(f"controller gained an unapproved actuation boundary: {forbidden}")
+
+mapped_storage_parent = work / "mapped-var-tmp" / "codiquary-exact-target-tough"
+mapped_storage_parent.mkdir(parents=True, mode=0o700)
+controller, storage_parent_occurrences = replace_all(
+    controller,
+    "/var/tmp/codiquary-exact-target-tough",
+    str(mapped_storage_parent),
+    "explicit /var/tmp storage parent",
+)
 
 calls_path = work / "podman-calls.jsonl"
 podman_stub = work / "podman-adapter.py"
@@ -127,20 +145,83 @@ if "mutate-input" in sys.argv:
     target.write_text("changed\\n", encoding="utf-8")
 if "version" in sys.argv:
     print("podman version 6.1.0")
+if "version" in sys.argv and any("/argv-write-failure/" in argument for argument in sys.argv):
+    argv_receipt = Path(__file__).resolve().parent / "receipts/controller/argv-write-failure-reset/argv.txt"
+    argv_receipt.touch()
+    argv_receipt.chmod(0o400)
+if "version" in sys.argv and any("/version-failure/" in argument for argument in sys.argv):
+    raise SystemExit(42)
 if "synthetic-failure" in sys.argv:
     raise SystemExit(37)
+if "reset" in sys.argv and any("retirement-failure" in argument for argument in sys.argv):
+    raise SystemExit(37)
+if "reset" in sys.argv and any("inventory-failure" in argument for argument in sys.argv):
+    root = Path(sys.argv[sys.argv.index("--root") + 1])
+    root.chmod(0o000)
+if "reset" in sys.argv and any("conversion-failure" in argument for argument in sys.argv):
+    root = Path(sys.argv[sys.argv.index("--root") + 1])
+    descriptor = os.open(os.fsencode(root) + b"/\\xff", os.O_WRONLY | os.O_CREAT, 0o600)
+    os.close(descriptor)
+if "reset" in sys.argv and any("retained-removal" in argument for argument in sys.argv):
+    Path({str(work / "receipts/storage-retirement/retained-removal-evidence")!r}).unlink()
+if "reset" in sys.argv and any("retained-mutation" in argument for argument in sys.argv):
+    retained = Path({str(work / "receipts/storage-retirement/retained-mutation-evidence")!r})
+    retained.chmod(0o600)
+    retained.write_text("changed\\n", encoding="utf-8")
+    retained.chmod(0o400)
 """,
 )
 write_executable(
     tool_stub,
     """#!/usr/bin/python3
+import os
 from pathlib import Path
 import sys
 
 if "id-adapter" in Path(sys.argv[0]).name:
-    print("1000")
+    print(os.environ.get("SYNTHETIC_UID", "1000"))
 else:
     print(Path(sys.argv[0]).name + " synthetic version")
+""",
+)
+python_stub = work / "python-adapter.py"
+write_executable(
+    python_stub,
+    """#!/usr/bin/python3
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+source = None
+if len(sys.argv) > 1 and sys.argv[1] == "-":
+    source = sys.stdin.buffer.read()
+if (
+    os.environ.get("SYNTHETIC_SUCCESSOR_AUTHENTICATION_FAILURE") == "1"
+    and source is not None
+    and b"marker_path = Path(sys.argv[2])" in source
+    and b"storage successor marker is incomplete" in source
+):
+    marker = Path(sys.argv[3])
+    marker.chmod(0o600)
+    marker.write_text("{}\\n", encoding="utf-8")
+    marker.chmod(0o400)
+completed = subprocess.run(
+    ["/usr/bin/python3", *sys.argv[1:]],
+    input=source,
+    stdout=sys.stdout.buffer,
+    stderr=sys.stderr.buffer,
+    check=False,
+)
+if (
+    os.environ.get("SYNTHETIC_SUCCESSOR_WRITER_FAILURE") == "1"
+    and source is not None
+    and b"io.nisavid.codiquary.podman-store-successor/v1" in source
+    and b'with marker.open("x"' in source
+    and completed.returncode == 0
+):
+    raise SystemExit(73)
+raise SystemExit(completed.returncode)
 """,
 )
 
@@ -150,18 +231,191 @@ adapters = {
     "conmon": work / "conmon-adapter.py",
     "pasta": work / "pasta-adapter.py",
     "id": work / "id-adapter.py",
+    "python3": python_stub,
 }
 for name in ("crun", "conmon", "pasta", "id"):
     adapters[name].write_bytes(tool_stub.read_bytes())
     adapters[name].chmod(0o700)
 
 adaptations: list[dict[str, object]] = []
+mode_failure_target = '    chmod 400 "$successor_marker" || return 1'
+if controller.count(mode_failure_target) != 1:
+    fail("successor mode-failure adaptation target changed")
+controller = controller.replace(
+    mode_failure_target,
+    '    if test "${SYNTHETIC_SUCCESSOR_MODE_FAILURE:-0}" = 1; then\n'
+    "      return 1\n"
+    "    fi\n"
+    + mode_failure_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": mode_failure_target.strip(),
+        "synthetic": "an environment-gated return before successor-marker chmod",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_SUCCESSOR_MODE_FAILURE=1"
+        ).hexdigest(),
+    }
+)
+final_validation_target = (
+    '    cq_validate_podman_state_record \\\n'
+    '      "$state" "$owner" "$store" "$ownership_output" unready || return 1'
+)
+if controller.count(final_validation_target) != 1:
+    fail("final transition-validation adaptation target changed")
+controller = controller.replace(
+    final_validation_target,
+    '    if test "${SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE:-0}" = 1; then\n'
+    '      return 1\n'
+    '    fi\n'
+    + final_validation_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "final cq_validate_podman_state_record before transition publication",
+        "synthetic": "an environment-gated failure of only final transition validation",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE=1"
+        ).hexdigest(),
+    }
+)
+early_blocker_publication_target = '''else:
+    with marker_path.open("xb") as stream:
+        stream.write(marker_bytes)
+    os.chmod(marker_path, 0o400)
+    with record_path.open("xb") as stream:
+        stream.write(record_bytes)
+    os.chmod(record_path, 0o400)
+'''
+if controller.count(early_blocker_publication_target) != 1:
+    fail("early retirement-blocker publication adaptation target changed")
+early_blocker_publication_synthetic = '''else:
+    if os.environ.get("SYNTHETIC_EARLY_STATE_MARKER_WRITE_FAILURE") == "1":
+        with marker_path.open("xb") as stream:
+            stream.write(b"")
+        raise SystemExit(73)
+    with marker_path.open("xb") as stream:
+        stream.write(marker_bytes)
+    if os.environ.get("SYNTHETIC_EARLY_STATE_MARKER_MODE_FAILURE") == "1":
+        raise SystemExit(74)
+    os.chmod(marker_path, 0o400)
+    if os.environ.get("SYNTHETIC_EARLY_RECONCILIATION_RECORD_WRITE_FAILURE") == "1":
+        with record_path.open("xb") as stream:
+            stream.write(b"")
+        raise SystemExit(75)
+    with record_path.open("xb") as stream:
+        stream.write(record_bytes)
+    if os.environ.get("SYNTHETIC_EARLY_RECONCILIATION_RECORD_MODE_FAILURE") == "1":
+        raise SystemExit(76)
+    os.chmod(record_path, 0o400)
+'''
+controller = controller.replace(
+    early_blocker_publication_target,
+    early_blocker_publication_synthetic,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "marker-first authenticated retirement-blocker publication",
+        "synthetic": "four environment-gated write/mode publication failures",
+        "synthetic_sha256": hashlib.sha256(
+            early_blocker_publication_synthetic.encode()
+        ).hexdigest(),
+    }
+)
+retirement_record_writer_target = (
+    '  /usr/bin/python3 - "$retirement_record" "$state" "$owner" "$store" \\\n'
+)
+if controller.count(retirement_record_writer_target) != 1:
+    fail("retirement-record writer adaptation target changed")
+controller = controller.replace(
+    retirement_record_writer_target,
+    '  if test "${SYNTHETIC_RETIREMENT_RECORD_WRITE_FAILURE:-0}" = 1; then\n'
+    '    : > "$retirement_record"\n'
+    '    return 125\n'
+    '  fi\n'
+    + retirement_record_writer_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "normal retirement-record writer",
+        "synthetic": "a partial record followed by an environment-gated write failure",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_RETIREMENT_RECORD_WRITE_FAILURE=1"
+        ).hexdigest(),
+    }
+)
+retirement_record_mode_target = '  chmod 400 "$retirement_record" || return 125'
+if controller.count(retirement_record_mode_target) != 1:
+    fail("retirement-record mode adaptation target changed")
+controller = controller.replace(
+    retirement_record_mode_target,
+    '  if test "${SYNTHETIC_RETIREMENT_RECORD_MODE_FAILURE:-0}" = 1; then\n'
+    '    return 125\n'
+    '  fi\n'
+    + retirement_record_mode_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "normal retirement-record mode publication",
+        "synthetic": "an environment-gated failure before mode publication",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_RETIREMENT_RECORD_MODE_FAILURE=1"
+        ).hexdigest(),
+    }
+)
+final_marker_writer_target = (
+    '  /usr/bin/python3 - "$marker" "$outcome" "$retirement_record" \\\n'
+    '    "$retirement_record_sha256" <<\'PY_STORAGE_RETIREMENT_MARKER\'\n'
+)
+if controller.count(final_marker_writer_target) != 1:
+    fail("final retirement-marker writer adaptation target changed")
+controller = controller.replace(
+    final_marker_writer_target,
+    '  if test "${SYNTHETIC_FINAL_RETIREMENT_MARKER_WRITE_FAILURE:-0}" = 1; then\n'
+    '    return 125\n'
+    '  fi\n'
+    + final_marker_writer_target,
+    1,
+)
+final_marker_mode_target = '  chmod 400 "$marker" || return 125'
+if controller.count(final_marker_mode_target) != 1:
+    fail("final retirement-marker mode adaptation target changed")
+controller = controller.replace(
+    final_marker_mode_target,
+    '  if test "${SYNTHETIC_FINAL_RETIREMENT_MARKER_MODE_FAILURE:-0}" = 1; then\n'
+    '    return 125\n'
+    '  fi\n'
+    + final_marker_mode_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 2,
+        "production": "final retirement-marker write and mode publication",
+        "synthetic": "two environment-gated final-marker failures",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_FINAL_RETIREMENT_MARKER_WRITE_FAILURE=1\n"
+            b"SYNTHETIC_FINAL_RETIREMENT_MARKER_MODE_FAILURE=1"
+        ).hexdigest(),
+    }
+)
 for name, production in (
     ("podman", "/usr/bin/podman"),
     ("crun", "/usr/bin/crun"),
     ("conmon", "/usr/bin/conmon"),
     ("pasta", "/usr/bin/pasta"),
     ("id", "/usr/bin/id"),
+    ("python3", "/usr/bin/python3"),
 ):
     replacement = shlex.quote(str(adapters[name]))
     controller, count = replace_all(controller, production, replacement, name)
@@ -192,39 +446,762 @@ for production in (
     "/usr/bin/conmon",
     "/usr/bin/pasta",
     "/usr/bin/id",
+    "/usr/bin/python3",
+    "/usr/bin/fuse-overlayfs",
 ):
     if production in controller:
         fail(f"external actuation boundary survived adaptation: {production}")
 
-state = work / "state"
+owner = "synthetic-task"
+store = "executor"
+state = mapped_storage_parent / owner / store
 receipts = work / "receipts"
 input_path = work / "controller-input.txt"
 harness = work / "controller-harness.bash"
 harness_source = controller + f"""
 
-set -u
+set -eu
+work={shlex.quote(str(work))}
+owner={shlex.quote(owner)}
+store={shlex.quote(store)}
 state={shlex.quote(str(state))}
 receipts={shlex.quote(str(receipts))}
 input_path={shlex.quote(str(input_path))}
-cq_prepare_podman_state "$state"
+case_statuses="$work/case-statuses.tsv"
+: > "$case_statuses"
+cq_expect_status() {{
+  test "$#" -ge 3
+  expected=$1
+  label=$2
+  shift 2
+  if "$@"; then
+    actual=0
+  else
+    actual=$?
+  fi
+  printf '%s\t%s\n' "$label" "$actual" >> "$case_statuses"
+  test "$actual" -eq "$expected"
+}}
+cq_assert_reconciliation_stop() {{
+  test "$#" -eq 4
+  stopped_state=$1
+  stopped_owner=$2
+  stopped_record=$3
+  stopped_label=$4
+  successor_state={shlex.quote(str(mapped_storage_parent))}/$stopped_owner/construction
+  cq_expect_status 1 "$stopped_label-validation" \
+    cq_validate_podman_state "$stopped_state" "$stopped_owner" acquisition
+  cq_expect_status 125 "$stopped_label-controller" \
+    cq_oci_controller "$stopped_state" "$stopped_owner" acquisition \
+      "$receipts" "$stopped_label-blocked-controller" image exists synthetic
+  cq_expect_status 1 "$stopped_label-successor" \
+    cq_prepare_podman_state "$successor_state" "$stopped_owner" construction \
+      "$stopped_record"
+  test ! -e "$successor_state"
+}}
 mkdir -p "$receipts"
+chmod 700 "$receipts"
 
-cq_oci_controller "$state" "$receipts" success image exists synthetic
+chmod 777 {shlex.quote(str(mapped_storage_parent))}
+unsafe_parent_state={shlex.quote(str(mapped_storage_parent / "unsafe-parent" / "acquisition"))}
+cq_expect_status 1 unsafe-parent cq_prepare_podman_state \
+  "$unsafe_parent_state" unsafe-parent acquisition -
+test ! -e "$unsafe_parent_state"
+chmod 700 {shlex.quote(str(mapped_storage_parent))}
+
+unsafe_owner_root={shlex.quote(str(mapped_storage_parent / "unsafe-owner"))}
+mkdir "$unsafe_owner_root"
+chmod 777 "$unsafe_owner_root"
+unsafe_owner_state="$unsafe_owner_root/acquisition"
+cq_expect_status 1 unsafe-owner cq_prepare_podman_state \
+  "$unsafe_owner_state" unsafe-owner acquisition -
+test ! -e "$unsafe_owner_state"
+rmdir "$unsafe_owner_root"
+
+foreign_parent_state={shlex.quote(str(mapped_storage_parent / "foreign-parent" / "acquisition"))}
+if SYNTHETIC_UID=2000 cq_prepare_podman_state \
+    "$foreign_parent_state" foreign-parent acquisition -; then
+  foreign_parent_status=0
+else
+  foreign_parent_status=$?
+fi
+printf '%s\t%s\n' foreign-parent "$foreign_parent_status" >> "$case_statuses"
+test "$foreign_parent_status" -eq 1
+test ! -e "$foreign_parent_state"
+
+home_state="$work/home-store/acquisition"
+cq_expect_status 1 home-store cq_prepare_podman_state \
+  "$home_state" synthetic-task acquisition -
+test ! -e "$home_state"
+for invalid_store in construction executor arbitrary; do
+  invalid_state={shlex.quote(str(mapped_storage_parent))}/synthetic-task/$invalid_store
+  cq_expect_status 1 "invalid-$invalid_store" cq_prepare_podman_state \
+    "$invalid_state" synthetic-task "$invalid_store" -
+  test ! -e "$invalid_state"
+done
+
+evidence="$work/retained-evidence.sha256"
+printf '%s\n' retained-before-retirement > "$evidence"
+evidence_sha256=$(/usr/bin/sha256sum "$evidence")
+evidence_sha256=${{evidence_sha256%% *}}
+
+if test "${{CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-1}}" = 1; then
+record_write_owner=retirement-record-write-failure
+record_write_state={shlex.quote(str(mapped_storage_parent / "retirement-record-write-failure" / "acquisition"))}
+record_write_successor={shlex.quote(str(mapped_storage_parent / "retirement-record-write-failure" / "construction"))}
+cq_prepare_podman_state "$record_write_state" "$record_write_owner" acquisition -
+if test -f {shlex.quote(str(calls_path))}; then
+  record_write_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  record_write_calls_before=0
+fi
+if SYNTHETIC_RETIREMENT_RECORD_WRITE_FAILURE=1 cq_retire_podman_state \
+    "$record_write_state" "$record_write_owner" acquisition \
+    "$receipts" retirement-record-write-failure \
+    "$evidence" "$evidence_sha256"; then
+  record_write_status=0
+else
+  record_write_status=$?
+fi
+printf '%s\t%s\n' retirement-record-write-failure \
+  "$record_write_status" >> "$case_statuses"
+if test -f {shlex.quote(str(calls_path))}; then
+  record_write_calls_at_failure=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  record_write_calls_at_failure=0
+fi
+cq_expect_status 1 retirement-record-write-failure-validation \
+  cq_validate_podman_state "$record_write_state" "$record_write_owner" acquisition
+cq_expect_status 125 retirement-record-write-failure-controller \
+  cq_oci_controller "$record_write_state" "$record_write_owner" acquisition \
+    "$receipts" retirement-record-write-failure-blocked image exists synthetic
+cq_expect_status 125 retirement-record-write-failure-retirement \
+  cq_retire_podman_state "$record_write_state" "$record_write_owner" acquisition \
+    "$receipts" retirement-record-write-failure-repeat \
+    "$evidence" "$evidence_sha256"
+record_write_partial="$receipts/storage-retirement/retirement-record-write-failure.json"
+cq_expect_status 1 retirement-record-write-failure-allocation \
+  cq_prepare_podman_state "$record_write_successor" "$record_write_owner" \
+    construction "$record_write_partial"
+if test -f {shlex.quote(str(calls_path))}; then
+  record_write_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  record_write_calls_after=0
+fi
+test "$record_write_status" -eq 125 || exit 102
+test -f "$record_write_state/store-retirement-reconciliation.json" || exit 102
+test "$record_write_calls_after" -eq "$record_write_calls_at_failure" || exit 102
+test ! -e "$record_write_successor" || exit 102
+/usr/bin/python3 - "$work/retirement-record-write-failure-snapshot.json" \
+  "$record_write_state" "$record_write_successor" "$record_write_status" \
+  "$record_write_calls_before" "$record_write_calls_at_failure" \
+  "$record_write_calls_after" <<'PY_RETIREMENT_PUBLICATION_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+output, state, successor, status, calls_before, calls_at_failure, calls_after = sys.argv[1:]
+state_path = Path(state)
+paths = [state_path, *state_path.rglob("*")]
+snapshot = {{
+    "actual_status": int(status),
+    "completion": {{"successor_exists": Path(successor).exists()}},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_at_failure": int(calls_at_failure),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_gate": "normal-retirement-record-write",
+    "pre_cleanup_allocated_bytes": sum(path.lstat().st_blocks * 512 for path in paths),
+    "readiness": {{
+        "reconciliation_marker": (
+            state_path / "store-retirement-reconciliation.json"
+        ).exists(),
+        "retired_marker": (state_path / "store-retired.json").exists(),
+    }},
+}}
+Path(output).write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\\n")
+PY_RETIREMENT_PUBLICATION_SNAPSHOT
+/usr/bin/chmod -R u+rwX "${{record_write_state%/acquisition}}"
+/usr/bin/rm -rf -- "${{record_write_state%/acquisition}}"
+test ! -e "${{record_write_state%/acquisition}}"
+
+cq_assert_retirement_publication_failure() {{
+  test "$#" -eq 2
+  publication_label=$1
+  publication_gate=$2
+  publication_owner=$publication_label
+  publication_root={shlex.quote(str(mapped_storage_parent))}/$publication_owner
+  publication_state="$publication_root/acquisition"
+  publication_successor="$publication_root/construction"
+  cq_prepare_podman_state "$publication_state" "$publication_owner" acquisition -
+  if test -f {shlex.quote(str(calls_path))}; then
+    publication_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    publication_calls_before=0
+  fi
+  case "$publication_label" in
+    early-state-marker-write-failure)
+      SYNTHETIC_EARLY_STATE_MARKER_WRITE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    early-state-marker-mode-failure)
+      SYNTHETIC_EARLY_STATE_MARKER_MODE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    early-reconciliation-record-write-failure)
+      SYNTHETIC_EARLY_RECONCILIATION_RECORD_WRITE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    early-reconciliation-record-mode-failure)
+      SYNTHETIC_EARLY_RECONCILIATION_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    retirement-record-mode-failure)
+      SYNTHETIC_RETIREMENT_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    final-retirement-marker-write-failure)
+      SYNTHETIC_FINAL_RETIREMENT_MARKER_WRITE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    final-retirement-marker-mode-failure)
+      SYNTHETIC_FINAL_RETIREMENT_MARKER_MODE_FAILURE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
+    *) return 1 ;;
+  esac
+  printf '%s\t%s\n' "$publication_label" "$publication_status" >> "$case_statuses"
+  if test -f {shlex.quote(str(calls_path))}; then
+    publication_calls_at_failure=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    publication_calls_at_failure=0
+  fi
+  cq_expect_status 1 "$publication_label-validation" \
+    cq_validate_podman_state "$publication_state" "$publication_owner" acquisition
+  cq_expect_status 125 "$publication_label-controller" \
+    cq_oci_controller "$publication_state" "$publication_owner" acquisition \
+      "$receipts" "$publication_label-blocked" image exists synthetic
+  cq_expect_status 125 "$publication_label-retirement" \
+    cq_retire_podman_state "$publication_state" "$publication_owner" acquisition \
+      "$receipts" "$publication_label-repeat" "$evidence" "$evidence_sha256"
+  publication_record="$receipts/storage-retirement/$publication_label.json"
+  test -e "$publication_record" \
+    || publication_record="$receipts/$publication_label-reconciliation.json"
+  cq_expect_status 1 "$publication_label-allocation" \
+    cq_prepare_podman_state "$publication_successor" "$publication_owner" \
+      construction "$publication_record"
+  if test -f {shlex.quote(str(calls_path))}; then
+    publication_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    publication_calls_after=0
+  fi
+  test "$publication_status" -eq 125 || exit 102
+  test -e "$publication_state/store-retirement-reconciliation.json" || exit 102
+  test "$publication_calls_after" -eq "$publication_calls_at_failure" || exit 102
+  test ! -e "$publication_successor" || exit 102
+  /usr/bin/python3 - "$work/$publication_label-snapshot.json" \
+    "$publication_state" "$publication_successor" "$publication_status" \
+    "$publication_calls_before" "$publication_calls_at_failure" \
+    "$publication_calls_after" "$publication_gate" \
+    <<'PY_RETIREMENT_PUBLICATION_CASE_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+output, state, successor, status, calls_before, calls_at_failure, calls_after, gate = sys.argv[1:]
+state_path = Path(state)
+paths = [state_path, *state_path.rglob("*")]
+snapshot = {{
+    "actual_status": int(status),
+    "completion": {{"successor_exists": Path(successor).exists()}},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_at_failure": int(calls_at_failure),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_gate": gate,
+    "pre_cleanup_allocated_bytes": sum(path.lstat().st_blocks * 512 for path in paths),
+    "readiness": {{
+        "reconciliation_marker": (
+            state_path / "store-retirement-reconciliation.json"
+        ).exists(),
+        "retired_marker": (state_path / "store-retired.json").exists(),
+    }},
+}}
+Path(output).write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\\n")
+PY_RETIREMENT_PUBLICATION_CASE_SNAPSHOT
+  /usr/bin/chmod -R u+rwX "$publication_root"
+  /usr/bin/rm -rf -- "$publication_root"
+  test ! -e "$publication_root"
+}}
+
+cq_assert_retirement_publication_failure \
+  early-state-marker-write-failure early-state-marker-write
+cq_assert_retirement_publication_failure \
+  early-state-marker-mode-failure early-state-marker-mode
+cq_assert_retirement_publication_failure \
+  early-reconciliation-record-write-failure early-reconciliation-record-write
+cq_assert_retirement_publication_failure \
+  early-reconciliation-record-mode-failure early-reconciliation-record-mode
+cq_assert_retirement_publication_failure \
+  retirement-record-mode-failure normal-retirement-record-mode
+cq_assert_retirement_publication_failure \
+  final-retirement-marker-write-failure final-retirement-marker-write
+cq_assert_retirement_publication_failure \
+  final-retirement-marker-mode-failure final-retirement-marker-mode
+fi
+
+acquisition_state={shlex.quote(str(mapped_storage_parent / "synthetic-task" / "acquisition"))}
+construction_state={shlex.quote(str(mapped_storage_parent / "synthetic-task" / "construction"))}
+cq_prepare_podman_state "$acquisition_state" "$owner" acquisition -
+cq_retire_podman_state "$acquisition_state" "$owner" acquisition \
+  "$receipts" acquisition-transition "$evidence" "$evidence_sha256"
+acquisition_retirement="$receipts/storage-retirement/acquisition-transition.json"
+cq_expect_status 1 skipped-construction cq_prepare_podman_state \
+  "$state" "$owner" executor "$acquisition_retirement"
+test ! -e "$state"
+cq_prepare_podman_state "$construction_state" "$owner" construction \
+  "$acquisition_retirement"
+test -f "$acquisition_state/store-successor.json"
+cq_expect_status 1 reused-acquisition cq_prepare_podman_state \
+  "$construction_state" "$owner" construction "$acquisition_retirement"
+cq_retire_podman_state "$construction_state" "$owner" construction \
+  "$receipts" construction-transition "$evidence" "$evidence_sha256"
+construction_retirement="$receipts/storage-retirement/construction-transition.json"
+cq_prepare_podman_state "$state" "$owner" executor \
+  "$construction_retirement"
+test -f "$construction_state/store-successor.json"
+
+successor_failure_owner=successor-writer-failure
+successor_failure_acquisition={shlex.quote(str(mapped_storage_parent / "successor-writer-failure" / "acquisition"))}
+successor_failure_construction={shlex.quote(str(mapped_storage_parent / "successor-writer-failure" / "construction"))}
+cq_prepare_podman_state "$successor_failure_acquisition" \
+  "$successor_failure_owner" acquisition -
+cq_retire_podman_state "$successor_failure_acquisition" \
+  "$successor_failure_owner" acquisition "$receipts" \
+  successor-writer-failure "$evidence" "$evidence_sha256"
+successor_failure_retirement="$receipts/storage-retirement/successor-writer-failure.json"
+successor_failure_stdout="$work/successor-writer-failure.stdout"
+successor_failure_stderr="$work/successor-writer-failure.stderr"
+if SYNTHETIC_SUCCESSOR_WRITER_FAILURE=1 cq_prepare_podman_state \
+    "$successor_failure_construction" "$successor_failure_owner" construction \
+    "$successor_failure_retirement" \
+    >"$successor_failure_stdout" 2>"$successor_failure_stderr"; then
+  successor_writer_status=0
+else
+  successor_writer_status=$?
+fi
+printf '%s\t%s\n' successor-writer "$successor_writer_status" >> "$case_statuses"
+test "$successor_writer_status" -eq 1
+test -f "$successor_failure_acquisition/store-successor.json"
+test "$(/usr/bin/stat -c '%a' \
+  "$successor_failure_acquisition/store-successor.json")" != 400
+
+if test -f {shlex.quote(str(calls_path))}; then
+  successor_failure_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  successor_failure_calls_before=0
+fi
+if cq_validate_podman_state "$successor_failure_construction" \
+    "$successor_failure_owner" construction; then
+  successor_validation_status=0
+else
+  successor_validation_status=$?
+fi
+printf '%s\t%s\n' successor-writer-validation \
+  "$successor_validation_status" >> "$case_statuses"
+if cq_oci_controller "$successor_failure_construction" \
+    "$successor_failure_owner" construction "$receipts" \
+    successor-writer-blocked image exists synthetic; then
+  successor_controller_status=0
+else
+  successor_controller_status=$?
+fi
+printf '%s\t%s\n' successor-writer-controller \
+  "$successor_controller_status" >> "$case_statuses"
+if cq_retire_podman_state "$successor_failure_construction" \
+    "$successor_failure_owner" construction "$receipts" \
+    successor-writer-retirement "$evidence" "$evidence_sha256"; then
+  successor_retirement_status=0
+else
+  successor_retirement_status=$?
+fi
+printf '%s\t%s\n' successor-writer-retirement \
+  "$successor_retirement_status" >> "$case_statuses"
+successor_failure_executor={shlex.quote(str(mapped_storage_parent / "successor-writer-failure" / "executor"))}
+successor_failure_construction_retirement="$receipts/storage-retirement/successor-writer-retirement.json"
+if cq_prepare_podman_state "$successor_failure_executor" \
+    "$successor_failure_owner" executor \
+    "$successor_failure_construction_retirement"; then
+  successor_allocation_status=0
+else
+  successor_allocation_status=$?
+fi
+printf '%s\t%s\n' successor-writer-allocation \
+  "$successor_allocation_status" >> "$case_statuses"
+if test -f {shlex.quote(str(calls_path))}; then
+  successor_failure_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  successor_failure_calls_after=0
+fi
+/usr/bin/python3 - \
+  "$work/successor-writer-failure-snapshot.json" \
+  "$case_statuses" "$successor_failure_construction" \
+  "$successor_failure_executor" "$successor_failure_calls_before" \
+  "$successor_failure_calls_after" "$successor_writer_status" \
+  "$successor_failure_stdout" "$successor_failure_stderr" \
+  <<'PY_SUCCESSOR_FAILURE_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, journal, construction, executor, calls_before, calls_after,
+    status, stdout, stderr,
+) = sys.argv[1:]
+construction_path = Path(construction)
+paths = [construction_path, *construction_path.rglob("*")]
+allocated = sum(path.lstat().st_blocks * 512 for path in paths)
+snapshot = {{
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "controller_receipt": str(
+            Path(journal).parent
+            / "receipts/controller/successor-writer-blocked/receipt.sha256"
+        ),
+        "retirement_receipt": str(
+            Path(journal).parent
+            / "receipts/controller/successor-writer-retirement-reset/receipt.sha256"
+        ),
+    }},
+    "completion": {{
+        "predecessor_successor_marker_authenticated": False,
+        "successor_ownership_published": (
+            construction_path / "store-ownership.json"
+        ).exists(),
+    }},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": allocated,
+    "readiness": {{
+        "executor_exists": Path(executor).exists(),
+        "transition_unready": (
+            construction_path / "store-transition-unready.json"
+        ).is_file(),
+    }},
+}}
+Path(output).write_text(
+    json.dumps(snapshot, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+)
+PY_SUCCESSOR_FAILURE_SNAPSHOT
+test "$successor_validation_status" -eq 1
+test "$successor_controller_status" -eq 125
+test ! -e "$receipts/controller/successor-writer-blocked"
+test "$successor_retirement_status" -eq 125
+test ! -e "$receipts/controller/successor-writer-retirement-reset"
+test "$successor_allocation_status" -eq 1
+test ! -e "$successor_failure_executor"
+test "$successor_failure_calls_after" -eq "$successor_failure_calls_before"
+test -f "$successor_failure_construction/store-transition-unready.json"
+test ! -e "$successor_failure_construction/store-ownership.json"
+/usr/bin/chmod -R u+rwX \
+  {shlex.quote(str(mapped_storage_parent / "successor-writer-failure"))}
+/usr/bin/rm -rf -- \
+  {shlex.quote(str(mapped_storage_parent / "successor-writer-failure"))}
+test ! -e \
+  {shlex.quote(str(mapped_storage_parent / "successor-writer-failure"))}
+
+cq_assert_late_transition_failure() {{
+  test "$#" -eq 2
+  failure_label=$1
+  failure_variable=$2
+  failure_owner="successor-$failure_label-failure"
+  failure_root={shlex.quote(str(mapped_storage_parent))}/$failure_owner
+  failure_acquisition="$failure_root/acquisition"
+  failure_construction="$failure_root/construction"
+  failure_executor="$failure_root/executor"
+  failure_stdout="$work/successor-$failure_label-failure.stdout"
+  failure_stderr="$work/successor-$failure_label-failure.stderr"
+  cq_prepare_podman_state "$failure_acquisition" "$failure_owner" acquisition -
+  cq_retire_podman_state "$failure_acquisition" "$failure_owner" acquisition \
+    "$receipts" "successor-$failure_label-failure" "$evidence" "$evidence_sha256"
+  failure_record="$receipts/storage-retirement/successor-$failure_label-failure.json"
+  if test -f {shlex.quote(str(calls_path))}; then
+    failure_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    failure_calls_before=0
+  fi
+  if test "$failure_variable" = mode; then
+    if SYNTHETIC_SUCCESSOR_MODE_FAILURE=1 cq_prepare_podman_state \
+        "$failure_construction" "$failure_owner" construction "$failure_record" \
+        >"$failure_stdout" 2>"$failure_stderr"; then
+      failure_status=0
+    else
+      failure_status=$?
+    fi
+  else
+    if SYNTHETIC_SUCCESSOR_AUTHENTICATION_FAILURE=1 cq_prepare_podman_state \
+        "$failure_construction" "$failure_owner" construction "$failure_record" \
+        >"$failure_stdout" 2>"$failure_stderr"; then
+      failure_status=0
+    else
+      failure_status=$?
+    fi
+  fi
+  printf '%s\t%s\n' "successor-$failure_label" "$failure_status" >> "$case_statuses"
+  test "$failure_status" -eq 1
+  test -f "$failure_acquisition/store-successor.json"
+  if test "$failure_variable" = mode; then
+    test "$(/usr/bin/stat -c '%a' "$failure_acquisition/store-successor.json")" != 400
+  else
+    test "$(/usr/bin/stat -c '%a' "$failure_acquisition/store-successor.json")" = 400
+  fi
+  cq_expect_status 1 "successor-$failure_label-validation" \
+    cq_validate_podman_state "$failure_construction" "$failure_owner" construction
+  cq_expect_status 125 "successor-$failure_label-controller" \
+    cq_oci_controller "$failure_construction" "$failure_owner" construction \
+      "$receipts" "successor-$failure_label-blocked" image exists synthetic
+  cq_expect_status 125 "successor-$failure_label-retirement" \
+    cq_retire_podman_state "$failure_construction" "$failure_owner" construction \
+      "$receipts" "successor-$failure_label-retirement" "$evidence" "$evidence_sha256"
+  failure_construction_record="$receipts/storage-retirement/successor-$failure_label-retirement.json"
+  cq_expect_status 1 "successor-$failure_label-allocation" \
+    cq_prepare_podman_state "$failure_executor" "$failure_owner" executor \
+      "$failure_construction_record"
+  if test -f {shlex.quote(str(calls_path))}; then
+    failure_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    failure_calls_after=0
+  fi
+  /usr/bin/python3 - "$work/successor-$failure_label-failure-snapshot.json" \
+    "$case_statuses" "$failure_construction" "$failure_executor" \
+    "$failure_calls_before" "$failure_calls_after" "$failure_stdout" \
+    "$failure_stderr" "$failure_label" "$failure_status" \
+    <<'PY_LATE_TRANSITION_FAILURE_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, journal, construction, executor, calls_before, calls_after,
+    stdout, stderr, label, status,
+) = sys.argv[1:]
+construction_path = Path(construction)
+paths = [construction_path, *construction_path.rglob("*")]
+snapshot = {{
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "controller_receipt": str(
+            Path(journal).parent
+            / f"receipts/controller/successor-{{label}}-blocked/receipt.sha256"
+        ),
+        "retirement_receipt": str(
+            Path(journal).parent
+            / f"receipts/controller/successor-{{label}}-retirement-reset/receipt.sha256"
+        ),
+    }},
+    "completion": {{
+        "predecessor_successor_marker_authenticated": False,
+        "successor_ownership_published": (
+            construction_path / "store-ownership.json"
+        ).exists(),
+    }},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths
+    ),
+    "readiness": {{
+        "executor_exists": Path(executor).exists(),
+        "transition_unready": (
+            construction_path / "store-transition-unready.json"
+        ).is_file(),
+    }},
+}}
+Path(output).write_text(
+    json.dumps(snapshot, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+)
+PY_LATE_TRANSITION_FAILURE_SNAPSHOT
+  test "$failure_calls_after" -eq "$failure_calls_before"
+  test -f "$failure_construction/store-transition-unready.json"
+  test ! -e "$failure_construction/store-ownership.json"
+  test ! -e "$failure_executor"
+  /usr/bin/chmod -R u+rwX "$failure_root"
+  /usr/bin/rm -rf -- "$failure_root"
+  test ! -e "$failure_root"
+}}
+
+cq_assert_late_transition_failure mode mode
+cq_assert_late_transition_failure authentication authentication
+
+final_failure_owner=successor-final-validation-failure
+final_failure_root={shlex.quote(str(mapped_storage_parent))}/$final_failure_owner
+final_failure_acquisition="$final_failure_root/acquisition"
+final_failure_construction="$final_failure_root/construction"
+final_failure_executor="$final_failure_root/executor"
+cq_prepare_podman_state "$final_failure_acquisition" "$final_failure_owner" acquisition -
+cq_retire_podman_state "$final_failure_acquisition" "$final_failure_owner" acquisition \
+  "$receipts" successor-final-validation-failure "$evidence" "$evidence_sha256"
+final_failure_record="$receipts/storage-retirement/successor-final-validation-failure.json"
+if test -f {shlex.quote(str(calls_path))}; then
+  final_failure_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  final_failure_calls_before=0
+fi
+if SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE=1 cq_prepare_podman_state \
+    "$final_failure_construction" "$final_failure_owner" construction \
+    "$final_failure_record"; then
+  final_failure_status=0
+else
+  final_failure_status=$?
+fi
+printf '%s\t%s\n' successor-final-validation "$final_failure_status" >> "$case_statuses"
+if test -f "$final_failure_construction/store-transition-unready.json"; then
+  final_failure_unready_before=true
+else
+  final_failure_unready_before=false
+fi
+if test -f "$final_failure_construction/store-ownership.json"; then
+  final_failure_ownership_before=true
+else
+  final_failure_ownership_before=false
+fi
+if cq_validate_podman_state "$final_failure_construction" \
+    "$final_failure_owner" construction; then
+  final_failure_validation_status=0
+else
+  final_failure_validation_status=$?
+fi
+printf '%s\t%s\n' successor-final-validation-validation \
+  "$final_failure_validation_status" >> "$case_statuses"
+if cq_oci_controller "$final_failure_construction" \
+    "$final_failure_owner" construction "$receipts" \
+    successor-final-validation-blocked image exists synthetic; then
+  final_failure_controller_status=0
+else
+  final_failure_controller_status=$?
+fi
+printf '%s\t%s\n' successor-final-validation-controller \
+  "$final_failure_controller_status" >> "$case_statuses"
+if cq_retire_podman_state "$final_failure_construction" \
+    "$final_failure_owner" construction "$receipts" \
+    successor-final-validation-retirement "$evidence" "$evidence_sha256"; then
+  final_failure_retirement_status=0
+else
+  final_failure_retirement_status=$?
+fi
+printf '%s\t%s\n' successor-final-validation-retirement \
+  "$final_failure_retirement_status" >> "$case_statuses"
+final_failure_construction_record="$receipts/storage-retirement/successor-final-validation-retirement.json"
+if cq_prepare_podman_state "$final_failure_executor" "$final_failure_owner" executor \
+    "$final_failure_construction_record"; then
+  final_failure_allocation_status=0
+else
+  final_failure_allocation_status=$?
+fi
+printf '%s\t%s\n' successor-final-validation-allocation \
+  "$final_failure_allocation_status" >> "$case_statuses"
+if test -f {shlex.quote(str(calls_path))}; then
+  final_failure_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  final_failure_calls_after=0
+fi
+/usr/bin/python3 - "$work/successor-final-validation-failure-snapshot.json" \
+  "$case_statuses" "$final_failure_construction" "$final_failure_executor" \
+  "$final_failure_calls_before" "$final_failure_calls_after" \
+  "$final_failure_unready_before" "$final_failure_ownership_before" \
+  "$final_failure_status" <<'PY_FINAL_TRANSITION_FAILURE_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, journal, construction, executor, calls_before, calls_after,
+    unready_before, ownership_before, status,
+) = sys.argv[1:]
+construction_path = Path(construction)
+paths = [construction_path, *construction_path.rglob("*")]
+snapshot = {{
+    "actual_subprocess": {{"status": int(status)}},
+    "completion": {{
+        "successor_ownership_published": ownership_before == "true",
+    }},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths
+    ),
+    "readiness": {{
+        "executor_exists": Path(executor).exists(),
+        "transition_unready": unready_before == "true",
+    }},
+}}
+Path(output).write_text(
+    json.dumps(snapshot, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+)
+PY_FINAL_TRANSITION_FAILURE_SNAPSHOT
+test "$final_failure_status" -eq 1 || exit 101
+test "$final_failure_validation_status" -eq 1 || exit 101
+test "$final_failure_controller_status" -eq 125 || exit 101
+test "$final_failure_retirement_status" -eq 125 || exit 101
+test "$final_failure_allocation_status" -eq 1 || exit 101
+test "$final_failure_unready_before" = true || exit 101
+test "$final_failure_ownership_before" = false || exit 101
+test "$final_failure_calls_after" -eq "$final_failure_calls_before" || exit 101
+test ! -e "$final_failure_executor" || exit 101
+/usr/bin/chmod -R u+rwX "$final_failure_root"
+/usr/bin/rm -rf -- "$final_failure_root"
+test ! -e "$final_failure_root"
+
+cq_oci_controller "$state" "$owner" "$store" "$receipts" success image exists synthetic
 
 failure_status=0
-if cq_oci_controller "$state" "$receipts" action-failure \\
+if cq_oci_controller "$state" "$owner" "$store" "$receipts" action-failure \\
     image exists synthetic-failure; then
   failure_status=0
 else
   failure_status=$?
 fi
 test "$failure_status" -eq 37
+printf '%s\t%s\n' action-failure "$failure_status" >> "$case_statuses"
 
 printf '%s\\n' original > "$input_path"
 input_sha256=$(/usr/bin/sha256sum "$input_path")
 input_sha256=${{input_sha256%% *}}
 mutation_status=0
-if cq_oci_controller "$state" "$receipts" changed-input \\
+if cq_oci_controller "$state" "$owner" "$store" "$receipts" changed-input \\
     --controller-input "$input_path" "$input_sha256" \\
     debug mutate-input "$input_path"; then
   mutation_status=0
@@ -232,23 +1209,497 @@ else
   mutation_status=$?
 fi
 test "$mutation_status" -eq 125
+printf '%s\t%s\n' changed-input "$mutation_status" >> "$case_statuses"
 test ! -e "$receipts/controller/changed-input/receipt.sha256"
 
 cp -a "$receipts/controller/success" "$receipts/controller/omitted-evidence"
 rm "$receipts/controller/omitted-evidence/status.txt"
-if cq_controller_receipt_status "$receipts/controller/omitted-evidence"; then
-  exit 91
-fi
+cq_expect_status 1 omitted-evidence cq_controller_receipt_status \
+  "$receipts/controller/omitted-evidence"
 
 chmod 700 "$state/config"
 mode_status=0
-if cq_oci_controller "$state" "$receipts" changed-mode image exists synthetic; then
+if cq_oci_controller "$state" "$owner" "$store" "$receipts" changed-mode image exists synthetic; then
   mode_status=0
 else
   mode_status=$?
 fi
 test "$mode_status" -eq 125
+printf '%s\t%s\n' changed-mode "$mode_status" >> "$case_statuses"
 test ! -e "$receipts/controller/changed-mode"
+chmod 500 "$state/config"
+
+foreign_owner=foreign-task
+foreign_store=acquisition
+foreign_state={shlex.quote(str(mapped_storage_parent / "foreign-task" / "acquisition"))}
+cq_prepare_podman_state "$foreign_state" "$foreign_owner" "$foreign_store" -
+foreign_status=0
+if cq_retire_podman_state "$foreign_state" "$owner" "$foreign_store" \
+    "$receipts" foreign-target "$evidence" "$evidence_sha256"; then
+  foreign_status=0
+else
+  foreign_status=$?
+fi
+test "$foreign_status" -eq 125
+printf '%s\t%s\n' foreign-target "$foreign_status" >> "$case_statuses"
+test -f "$foreign_state/store-ownership.json"
+
+missing_owner=missing-task
+missing_store=acquisition
+missing_state={shlex.quote(str(mapped_storage_parent / "missing-task" / "acquisition"))}
+cq_prepare_podman_state "$missing_state" "$missing_owner" "$missing_store" -
+missing_status=0
+if cq_retire_podman_state "$missing_state" "$missing_owner" "$missing_store" \
+    "$receipts" missing-evidence "$work/absent-evidence" "$evidence_sha256"; then
+  missing_status=0
+else
+  missing_status=$?
+fi
+test "$missing_status" -eq 125
+printf '%s\t%s\n' missing-evidence "$missing_status" >> "$case_statuses"
+test -f "$missing_state/store-ownership.json"
+test -f "$missing_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/missing-evidence-reconciliation.json"
+cq_assert_reconciliation_stop "$missing_state" "$missing_owner" \
+  "$receipts/storage-retirement/missing-evidence-reconciliation.json" \
+  missing-evidence
+
+changed_owner=changed-evidence
+changed_state={shlex.quote(str(mapped_storage_parent / "changed-evidence" / "acquisition"))}
+cq_prepare_podman_state "$changed_state" "$changed_owner" acquisition -
+changed_evidence="$work/changed-evidence"
+printf '%s\n' original > "$changed_evidence"
+changed_sha256=$(/usr/bin/sha256sum "$changed_evidence")
+changed_sha256=${{changed_sha256%% *}}
+printf '%s\n' changed > "$changed_evidence"
+if cq_retire_podman_state "$changed_state" "$changed_owner" acquisition \
+    "$receipts" changed-evidence "$changed_evidence" "$changed_sha256"; then
+  changed_status=0
+else
+  changed_status=$?
+fi
+printf '%s\t%s\n' changed-evidence "$changed_status" >> "$case_statuses"
+test "$changed_status" -eq 125
+test -f "$changed_state/store-retirement-reconciliation.json"
+cq_assert_reconciliation_stop "$changed_state" "$changed_owner" \
+  "$receipts/storage-retirement/changed-evidence-reconciliation.json" \
+  changed-evidence
+
+inside_owner=inside-evidence
+inside_state={shlex.quote(str(mapped_storage_parent / "inside-evidence" / "acquisition"))}
+cq_prepare_podman_state "$inside_state" "$inside_owner" acquisition -
+inside_evidence="$inside_state/root/retained-evidence"
+printf '%s\n' inside > "$inside_evidence"
+inside_sha256=$(/usr/bin/sha256sum "$inside_evidence")
+inside_sha256=${{inside_sha256%% *}}
+if cq_retire_podman_state "$inside_state" "$inside_owner" acquisition \
+    "$receipts" inside-evidence "$inside_evidence" "$inside_sha256"; then
+  inside_status=0
+else
+  inside_status=$?
+fi
+printf '%s\t%s\n' inside-evidence "$inside_status" >> "$case_statuses"
+test "$inside_status" -eq 125
+test -f "$inside_state/store-retirement-reconciliation.json"
+cq_assert_reconciliation_stop "$inside_state" "$inside_owner" \
+  "$receipts/storage-retirement/inside-evidence-reconciliation.json" \
+  inside-evidence
+
+retention_owner=retention-failure
+retention_state={shlex.quote(str(mapped_storage_parent / "retention-failure" / "acquisition"))}
+cq_prepare_podman_state "$retention_state" "$retention_owner" acquisition -
+mkdir "$receipts/storage-retirement/retention-failure-evidence"
+if cq_retire_podman_state "$retention_state" "$retention_owner" acquisition \
+    "$receipts" retention-failure "$evidence" "$evidence_sha256"; then
+  retention_status=0
+else
+  retention_status=$?
+fi
+printf '%s\t%s\n' retention-failure "$retention_status" >> "$case_statuses"
+test "$retention_status" -eq 125
+test -f "$retention_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/retention-failure-reconciliation.json"
+cq_assert_reconciliation_stop "$retention_state" "$retention_owner" \
+  "$receipts/storage-retirement/retention-failure-reconciliation.json" \
+  retention-failure
+
+read_owner=evidence-read-failure
+read_state={shlex.quote(str(mapped_storage_parent / "evidence-read-failure" / "acquisition"))}
+cq_prepare_podman_state "$read_state" "$read_owner" acquisition -
+read_evidence="$work/unreadable-evidence"
+printf '%s\n' unreadable > "$read_evidence"
+read_sha256=$(/usr/bin/sha256sum "$read_evidence")
+read_sha256=${{read_sha256%% *}}
+chmod 000 "$read_evidence"
+if cq_retire_podman_state "$read_state" "$read_owner" acquisition \
+    "$receipts" evidence-read-failure "$read_evidence" "$read_sha256"; then
+  read_status=0
+else
+  read_status=$?
+fi
+printf '%s\t%s\n' evidence-read-failure "$read_status" >> "$case_statuses"
+test "$read_status" -eq 125
+test -f "$read_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/evidence-read-failure-reconciliation.json"
+cq_assert_reconciliation_stop "$read_state" "$read_owner" \
+  "$receipts/storage-retirement/evidence-read-failure-reconciliation.json" \
+  evidence-read-failure
+chmod 600 "$read_evidence"
+
+for unsafe_destination in root runroot; do
+  unsafe_receipt_owner="unsafe-receipt-$unsafe_destination"
+  unsafe_receipt_state={shlex.quote(str(mapped_storage_parent))}/$unsafe_receipt_owner/acquisition
+  cq_prepare_podman_state "$unsafe_receipt_state" \
+    "$unsafe_receipt_owner" acquisition -
+  unsafe_receipt_root="$unsafe_receipt_state/$unsafe_destination"
+  if cq_retire_podman_state "$unsafe_receipt_state" \
+      "$unsafe_receipt_owner" acquisition "$unsafe_receipt_root" \
+      "unsafe-$unsafe_destination" "$evidence" "$evidence_sha256"; then
+    unsafe_receipt_status=0
+  else
+    unsafe_receipt_status=$?
+  fi
+  printf '%s\t%s\n' "unsafe-receipt-$unsafe_destination" \
+    "$unsafe_receipt_status" >> "$case_statuses"
+  test "$unsafe_receipt_status" -eq 125
+  test ! -e "$unsafe_receipt_root/storage-retirement"
+  unsafe_receipt_record="$unsafe_receipt_state/unsafe-$unsafe_destination-reconciliation.json"
+  test -f "$unsafe_receipt_record" || exit 97
+  test -f "$unsafe_receipt_state/store-retirement-reconciliation.json" || exit 97
+  cq_assert_reconciliation_stop "$unsafe_receipt_state" \
+    "$unsafe_receipt_owner" "$unsafe_receipt_record" \
+    "unsafe-receipt-$unsafe_destination"
+done
+
+unsafe_child_owner=unsafe-retirement-child
+unsafe_child_state={shlex.quote(str(mapped_storage_parent / "unsafe-retirement-child" / "acquisition"))}
+unsafe_child_receipts="$work/unsafe-retirement-child-receipts"
+mkdir "$unsafe_child_receipts"
+chmod 700 "$unsafe_child_receipts"
+ln -s "$work" "$unsafe_child_receipts/storage-retirement"
+cq_prepare_podman_state "$unsafe_child_state" "$unsafe_child_owner" acquisition -
+if cq_retire_podman_state "$unsafe_child_state" "$unsafe_child_owner" acquisition \
+    "$unsafe_child_receipts" unsafe-retirement-child \
+    "$evidence" "$evidence_sha256"; then
+  unsafe_child_status=0
+else
+  unsafe_child_status=$?
+fi
+printf '%s\t%s\n' unsafe-retirement-child "$unsafe_child_status" >> "$case_statuses"
+test "$unsafe_child_status" -eq 125
+test -L "$unsafe_child_receipts/storage-retirement"
+test ! -e "$work/unsafe-retirement-child-reconciliation.json"
+unsafe_child_record="$unsafe_child_receipts/unsafe-retirement-child-reconciliation.json"
+test -f "$unsafe_child_record" || exit 97
+test -f "$unsafe_child_state/store-retirement-reconciliation.json" || exit 97
+cq_assert_reconciliation_stop "$unsafe_child_state" "$unsafe_child_owner" \
+  "$unsafe_child_record" unsafe-retirement-child
+
+preflight_owner=controller-preflight
+preflight_state={shlex.quote(str(mapped_storage_parent / "controller-preflight" / "acquisition"))}
+cq_prepare_podman_state "$preflight_state" "$preflight_owner" acquisition -
+chmod 700 "$preflight_state/hooks"
+printf '%s\n' unexpected > "$preflight_state/hooks/unexpected"
+chmod 500 "$preflight_state/hooks"
+if cq_retire_podman_state "$preflight_state" "$preflight_owner" acquisition \
+    "$receipts" controller-preflight "$evidence" "$evidence_sha256"; then
+  preflight_status=0
+else
+  preflight_status=$?
+fi
+printf '%s\t%s\n' controller-preflight "$preflight_status" >> "$case_statuses"
+test "$preflight_status" -eq 125
+test -f "$preflight_state/store-retirement-reconciliation.json"
+test ! -e "$receipts/controller/controller-preflight-reset"
+cq_assert_reconciliation_stop "$preflight_state" "$preflight_owner" \
+  "$receipts/storage-retirement/controller-preflight.json" \
+  controller-preflight
+
+version_owner=version-failure
+version_state={shlex.quote(str(mapped_storage_parent / "version-failure" / "acquisition"))}
+cq_prepare_podman_state "$version_state" "$version_owner" acquisition -
+if cq_retire_podman_state "$version_state" "$version_owner" acquisition \
+    "$receipts" version-failure "$evidence" "$evidence_sha256"; then
+  version_status=0
+else
+  version_status=$?
+fi
+printf '%s\t%s\n' version-failure "$version_status" >> "$case_statuses"
+test "$version_status" -eq 125
+test -f "$version_state/store-retirement-reconciliation.json"
+test -f "$receipts/controller/version-failure-reset/versions.txt"
+test ! -e "$receipts/controller/version-failure-reset/argv.txt"
+cq_assert_reconciliation_stop "$version_state" "$version_owner" \
+  "$receipts/storage-retirement/version-failure.json" version-failure
+
+argv_write_owner=argv-write-failure
+argv_write_state={shlex.quote(str(mapped_storage_parent / "argv-write-failure" / "acquisition"))}
+cq_prepare_podman_state "$argv_write_state" "$argv_write_owner" acquisition -
+if cq_retire_podman_state "$argv_write_state" "$argv_write_owner" acquisition \
+    "$receipts" argv-write-failure "$evidence" "$evidence_sha256"; then
+  argv_write_status=0
+else
+  argv_write_status=$?
+fi
+printf '%s\t%s\n' argv-write-failure "$argv_write_status" >> "$case_statuses"
+test "$argv_write_status" -eq 125
+test -f "$receipts/controller/argv-write-failure-reset/argv.txt"
+test ! -e "$receipts/controller/argv-write-failure-reset/status.txt"
+test -f "$argv_write_state/store-retirement-reconciliation.json"
+cq_assert_reconciliation_stop "$argv_write_state" "$argv_write_owner" \
+  "$receipts/storage-retirement/argv-write-failure.json" argv-write-failure
+/usr/bin/python3 - "$receipts/storage-retirement/argv-write-failure.json" <<'PY_G1_ARGV'
+import json
+from pathlib import Path
+import sys
+
+record = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if (
+    record["controller_stage"] != "action-preflight"
+    or record["controller_status"] != 125
+    or record["engine_attempted"] is not False
+    or record["engine_receipt"] is not None
+    or record["engine_status"] is not None
+    or record["reset_attempted"] is not False
+):
+    raise SystemExit(96)
+PY_G1_ARGV
+
+nonreset_owner=preexisting-nonreset-receipt
+nonreset_state={shlex.quote(str(mapped_storage_parent / "preexisting-nonreset-receipt" / "acquisition"))}
+cq_prepare_podman_state "$nonreset_state" "$nonreset_owner" acquisition -
+cq_oci_controller "$nonreset_state" "$nonreset_owner" acquisition \
+  "$receipts" preexisting-nonreset-receipt-reset image exists synthetic
+cq_expect_status 0 preexisting-nonreset-receipt-complete \
+  cq_controller_receipt_status \
+  "$receipts/controller/preexisting-nonreset-receipt-reset"
+if cq_retire_podman_state "$nonreset_state" "$nonreset_owner" acquisition \
+    "$receipts" preexisting-nonreset-receipt "$evidence" "$evidence_sha256"; then
+  nonreset_receipt_status=0
+else
+  nonreset_receipt_status=$?
+fi
+printf '%s\t%s\n' preexisting-nonreset-receipt \
+  "$nonreset_receipt_status" >> "$case_statuses"
+test "$nonreset_receipt_status" -eq 125
+test -f "$nonreset_state/store-retirement-reconciliation.json"
+cq_assert_reconciliation_stop "$nonreset_state" "$nonreset_owner" \
+  "$receipts/storage-retirement/preexisting-nonreset-receipt.json" \
+  preexisting-nonreset-receipt
+/usr/bin/python3 - \
+  "$receipts/storage-retirement/preexisting-nonreset-receipt.json" \
+  <<'PY_G1_NONRESET'
+import json
+from pathlib import Path
+import sys
+
+record = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if (
+    record["controller_stage"] != "preflight"
+    or record["controller_status"] != 125
+    or record["engine_attempted"] is not False
+    or record["engine_receipt"] is not None
+    or record["engine_status"] is not None
+    or record["reset_attempted"] is not False
+):
+    raise SystemExit(98)
+PY_G1_NONRESET
+
+stale_owner=preexisting-receipt
+stale_state={shlex.quote(str(mapped_storage_parent / "preexisting-receipt" / "acquisition"))}
+cq_prepare_podman_state "$stale_state" "$stale_owner" acquisition -
+cq_oci_controller "$stale_state" "$stale_owner" acquisition \
+  "$receipts" preexisting-receipt-reset system reset --force
+if cq_retire_podman_state "$stale_state" "$stale_owner" acquisition \
+    "$receipts" preexisting-receipt "$evidence" "$evidence_sha256"; then
+  stale_receipt_status=0
+else
+  stale_receipt_status=$?
+fi
+printf '%s\t%s\n' preexisting-receipt "$stale_receipt_status" >> "$case_statuses"
+test "$stale_receipt_status" -eq 125
+test -f "$stale_state/store-retirement-reconciliation.json"
+cq_assert_reconciliation_stop "$stale_state" "$stale_owner" \
+  "$receipts/storage-retirement/preexisting-receipt.json" preexisting-receipt
+/usr/bin/python3 - "$receipts/storage-retirement/preexisting-receipt.json" <<'PY_G1_STALE'
+import json
+from pathlib import Path
+import sys
+
+record = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+if (
+    record["controller_stage"] != "preflight"
+    or record["controller_status"] != 125
+    or record["engine_attempted"] is not False
+    or record["engine_receipt"] is not None
+    or record["engine_status"] is not None
+    or record["reset_attempted"] is not False
+):
+    raise SystemExit(96)
+PY_G1_STALE
+
+failure_owner=retirement-failure
+failure_store=acquisition
+failure_state={shlex.quote(str(mapped_storage_parent / "retirement-failure" / "acquisition"))}
+cq_prepare_podman_state "$failure_state" "$failure_owner" "$failure_store" -
+failure_status=0
+if cq_retire_podman_state "$failure_state" "$failure_owner" "$failure_store" \
+    "$receipts" failed-retirement "$evidence" "$evidence_sha256"; then
+  failure_status=0
+else
+  failure_status=$?
+fi
+test "$failure_status" -eq 125
+printf '%s\t%s\n' failed-retirement "$failure_status" >> "$case_statuses"
+test -f "$failure_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/failed-retirement.json"
+cq_assert_reconciliation_stop "$failure_state" "$failure_owner" \
+  "$receipts/storage-retirement/failed-retirement.json" failed-retirement
+
+inventory_owner=inventory-failure
+inventory_state={shlex.quote(str(mapped_storage_parent / "inventory-failure" / "acquisition"))}
+cq_prepare_podman_state "$inventory_state" "$inventory_owner" acquisition -
+if cq_retire_podman_state "$inventory_state" "$inventory_owner" acquisition \
+    "$receipts" inventory-failure "$evidence" "$evidence_sha256"; then
+  inventory_status=0
+else
+  inventory_status=$?
+fi
+printf '%s\t%s\n' inventory-failure "$inventory_status" >> "$case_statuses"
+test "$inventory_status" -eq 125 || exit 99
+test -d "$inventory_state/root" && test ! -L "$inventory_state/root" \
+  || exit 98
+if /usr/bin/find "$inventory_state/root" -mindepth 1 -print \
+    > "$work/inventory-first-traversal.txt"; then
+  inventory_first_traversal=0
+else
+  inventory_first_traversal=$?
+fi
+printf '%s\t%s\n' inventory-first-traversal \
+  "$inventory_first_traversal" >> "$case_statuses"
+test "$inventory_first_traversal" -ne 0 || exit 98
+if /usr/bin/find "$inventory_state/runroot" -mindepth 1 -print \
+    > "$work/inventory-second-traversal.txt"; then
+  inventory_second_traversal=0
+else
+  inventory_second_traversal=$?
+fi
+printf '%s\t%s\n' inventory-second-traversal \
+  "$inventory_second_traversal" >> "$case_statuses"
+test "$inventory_second_traversal" -eq 0 || exit 98
+test ! -s "$work/inventory-second-traversal.txt" || exit 98
+test -f "$inventory_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/inventory-failure.json"
+cq_assert_reconciliation_stop "$inventory_state" "$inventory_owner" \
+  "$receipts/storage-retirement/inventory-failure.json" inventory-failure
+
+conversion_owner=conversion-failure
+conversion_state={shlex.quote(str(mapped_storage_parent / "conversion-failure" / "acquisition"))}
+cq_prepare_podman_state "$conversion_state" "$conversion_owner" acquisition -
+if cq_retire_podman_state "$conversion_state" "$conversion_owner" acquisition \
+    "$receipts" conversion-failure "$evidence" "$evidence_sha256"; then
+  conversion_status=0
+else
+  conversion_status=$?
+fi
+printf '%s\t%s\n' conversion-failure "$conversion_status" >> "$case_statuses"
+test "$conversion_status" -eq 125
+test -f "$conversion_state/store-retirement-reconciliation.json"
+test -f "$receipts/storage-retirement/conversion-failure.json"
+cq_assert_reconciliation_stop "$conversion_state" "$conversion_owner" \
+  "$receipts/storage-retirement/conversion-failure.json" conversion-failure
+
+for retained_case in retained-removal retained-mutation; do
+  retained_owner=$retained_case
+  retained_state={shlex.quote(str(mapped_storage_parent))}/$retained_owner/acquisition
+  cq_prepare_podman_state "$retained_state" "$retained_owner" acquisition -
+  if cq_retire_podman_state "$retained_state" "$retained_owner" acquisition \
+      "$receipts" "$retained_case" "$evidence" "$evidence_sha256"; then
+    retained_status=0
+  else
+    retained_status=$?
+  fi
+  printf '%s\t%s\n' "$retained_case" "$retained_status" >> "$case_statuses"
+  test "$retained_status" -eq 125
+  test -f "$retained_state/store-retirement-reconciliation.json"
+  test -f "$receipts/storage-retirement/$retained_case.json"
+  test ! -e "$retained_state/store-retired.json"
+  cq_assert_reconciliation_stop "$retained_state" "$retained_owner" \
+    "$receipts/storage-retirement/$retained_case.json" "$retained_case"
+done
+
+terminal_owner=terminal-control
+terminal_state={shlex.quote(str(mapped_storage_parent / "terminal-control" / "acquisition"))}
+terminal_successor={shlex.quote(str(mapped_storage_parent / "terminal-control" / "construction"))}
+cq_prepare_podman_state "$terminal_state" "$terminal_owner" acquisition -
+cq_retire_podman_state "$terminal_state" "$terminal_owner" acquisition \
+  "$receipts" terminal-control "$evidence" "$evidence_sha256"
+terminal_record="$receipts/storage-retirement/terminal-control.json"
+terminal_retained="$receipts/storage-retirement/terminal-control-evidence"
+terminal_marker="$terminal_state/store-retired.json"
+cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
+
+mv "$terminal_retained" "$terminal_retained.saved"
+cq_expect_status 1 terminal-missing-retained cq_storage_retirement_status \
+  "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 successor-missing-retained cq_prepare_podman_state \
+  "$terminal_successor" "$terminal_owner" construction "$terminal_record"
+mv "$terminal_retained.saved" "$terminal_retained"
+
+cp "$terminal_retained" "$terminal_retained.saved"
+chmod 600 "$terminal_retained"
+printf '%s\n' changed > "$terminal_retained"
+chmod 400 "$terminal_retained"
+cq_expect_status 1 terminal-changed-retained cq_storage_retirement_status \
+  "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 successor-changed-retained cq_prepare_podman_state \
+  "$terminal_successor" "$terminal_owner" construction "$terminal_record"
+mv "$terminal_retained.saved" "$terminal_retained"
+chmod 400 "$terminal_retained"
+
+cp "$terminal_record" "$terminal_record.saved"
+chmod 600 "$terminal_record"
+printf '%s\n' '{{}}' > "$terminal_record"
+chmod 400 "$terminal_record"
+cq_expect_status 1 terminal-malformed-record cq_storage_retirement_status \
+  "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 successor-malformed-record cq_prepare_podman_state \
+  "$terminal_successor" "$terminal_owner" construction "$terminal_record"
+mv "$terminal_record.saved" "$terminal_record"
+chmod 400 "$terminal_record"
+
+cp "$terminal_marker" "$terminal_marker.saved"
+chmod 600 "$terminal_marker"
+printf '%s\n' '{{}}' > "$terminal_marker"
+chmod 400 "$terminal_marker"
+cq_expect_status 1 terminal-mismatched-marker cq_storage_retirement_status \
+  "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 successor-mismatched-marker cq_prepare_podman_state \
+  "$terminal_successor" "$terminal_owner" construction "$terminal_record"
+mv "$terminal_marker.saved" "$terminal_marker"
+chmod 400 "$terminal_marker"
+
+cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
+cq_prepare_podman_state "$terminal_successor" "$terminal_owner" construction \
+  "$terminal_record"
+test -f "$terminal_state/store-successor.json"
+
+cq_retire_podman_state "$state" "$owner" "$store" \
+  "$receipts" executor-retirement "$evidence" "$evidence_sha256"
+test -f "$state/store-retired.json"
+test -f "$foreign_state/store-ownership.json"
+retirement="$receipts/storage-retirement/executor-retirement.json"
+if cq_storage_retirement_status "$retirement" "$owner" \
+    {shlex.quote(str(mapped_storage_parent / "synthetic-task" / "retired"))}; then
+  terminal_wrong_status=0
+else
+  terminal_wrong_status=$?
+fi
+printf '%s\t%s\n' terminal-wrong-successor "$terminal_wrong_status" \
+  >> "$case_statuses"
+test "$terminal_wrong_status" -eq 1
+cq_storage_retirement_status "$retirement" "$owner" -
+printf '%s\t%s\n' terminal-authentication 0 >> "$case_statuses"
 """
 write_executable(harness, harness_source)
 
@@ -262,48 +1713,230 @@ if completed.returncode != 0:
     )
 
 calls = [json.loads(line) for line in calls_path.read_text().splitlines()]
-if len(calls) != 6:
-    fail(f"expected six version/action adapter calls, observed {len(calls)}")
 
-expected_environment = {
-    "CONTAINERS_CONF": str(state / "config/containers/containers.conf"),
-    "HOME": str(state / "home"),
-    "PATH": "/usr/bin:/bin",
-    "PODMAN_NO_PAUSE_PROCESS": "1",
-    "XDG_CONFIG_HOME": str(state / "config"),
-    "XDG_RUNTIME_DIR": str(state / "runtime"),
-}
-global_argv = [
-    "--root", str(state / "root"),
-    "--runroot", str(state / "runroot"),
-    "--storage-driver", "vfs",
-    "--runtime", str(adapters["crun"]),
-    "--conmon", str(adapters["conmon"]),
-    "--cgroup-manager", "cgroupfs",
-    "--events-backend", "file",
-    "--hooks-dir", str(state / "hooks"),
+
+def run_mutation_control(
+    label: str,
+    target: str,
+    replacement: str,
+    expected_status: int,
+    additional: tuple[tuple[str, str], ...] = (),
+) -> dict[str, int | str]:
+    if harness_source.count(target) != 1:
+        fail(f"mutation control target changed: {label}")
+    control = work / f"control-{label}"
+    control.mkdir(mode=0o700)
+    control_parent = control / "mapped-var-tmp/codiquary-exact-target-tough"
+    control_parent.mkdir(parents=True, mode=0o700)
+    for adapter in adapters.values():
+        destination = control / adapter.name
+        destination.write_bytes(adapter.read_bytes())
+        destination.chmod(0o700)
+    control_source = harness_source.replace(target, replacement, 1)
+    if label != "early-retirement-blocker-removed":
+        control_source = control_source.replace(
+            "${CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-1}",
+            "${CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-0}",
+            1,
+        )
+    for extra_target, extra_replacement in additional:
+        if control_source.count(extra_target) != 1:
+            fail(f"mutation control additional target changed: {label}")
+        control_source = control_source.replace(
+            extra_target, extra_replacement, 1
+        )
+    control_source = control_source.replace(str(work), str(control))
+    control_harness = control / "controller-harness.bash"
+    write_executable(control_harness, control_source)
+    observed = run_owned(
+        ["/usr/bin/bash", "--noprofile", "--norc", str(control_harness)],
+        control,
+    )
+    (control / "control.stdout").write_bytes(observed.stdout)
+    (control / "control.stderr").write_bytes(observed.stderr)
+    (control / "control-status.txt").write_text(
+        f"{observed.returncode}\n", encoding="ascii"
+    )
+    if observed.returncode != expected_status:
+        fail(
+            f"mutation control did not reach its decisive assertion: {label} "
+            f"status={observed.returncode} expected={expected_status}"
+        )
+    return {"label": label, "status": observed.returncode}
+
+
+mutation_controls = [
+    run_mutation_control(
+        "wrong-status",
+        'test "$failure_status" -eq 37',
+        'test "$failure_status" -eq 0 || exit 93',
+        93,
+    ),
+    run_mutation_control(
+        "missing-stop-marker",
+        'test -f "$missing_state/store-retirement-reconciliation.json"',
+        'rm "$missing_state/store-retirement-reconciliation.json"\n'
+        'test -f "$missing_state/store-retirement-reconciliation.json" || exit 94',
+        94,
+    ),
+    run_mutation_control(
+        "missing-successor-marker",
+        'test -f "$acquisition_state/store-successor.json"',
+        'rm "$acquisition_state/store-successor.json"\n'
+        'test -f "$acquisition_state/store-successor.json" || exit 95',
+        95,
+    ),
+    run_mutation_control(
+        "incorrect-reset-attempt",
+        'local reset_attempted=$CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED',
+        'local reset_attempted=false\n'
+        '  test -f "$receipt_root/controller/$receipt_name-reset/argv.txt" '
+        '&& reset_attempted=true',
+        96,
+    ),
+    run_mutation_control(
+        "nonreset-receipt-collision-inference",
+        '    or record["reset_attempted"] is not False\n'
+        '):\n'
+        '    raise SystemExit(98)\n'
+        'PY_G1_NONRESET',
+        '    or record["reset_attempted"] is not True\n'
+        '):\n'
+        '    raise SystemExit(98)\n'
+        'PY_G1_NONRESET',
+        98,
+    ),
+    run_mutation_control(
+        "unsafe-destination-missing-stop",
+        'cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
+        '        "$state" "$receipt_name" receipt-destination-inside-reset-target \\\n'
+        '        "$evidence" "$evidence_sha256" || return 125',
+        ':',
+        97,
+    ),
+    run_mutation_control(
+        "first-traversal-status",
+        '/usr/bin/find "$directory" -mindepth 1 -print || exit 1',
+        '/usr/bin/find "$directory" -mindepth 1 -print',
+        99,
+    ),
+    run_mutation_control(
+        "transition-commit-removed",
+        '    && test ! -e "$state/store-transition-unready.json" || return 1',
+        '    && : || return 1',
+        100,
+        (
+            (
+                '    ownership_output="$state/.store-ownership.json.unready"',
+                '    if test "${SYNTHETIC_SUCCESSOR_WRITER_FAILURE:-0}" = 1; then\n'
+                '      ownership_output="$state/store-ownership.json"\n'
+                '    else\n'
+                '      ownership_output="$state/.store-ownership.json.unready"\n'
+                '    fi',
+            ),
+            (
+                '  if test "$predecessor_retirement" != -; then\n'
+                '    cq_storage_retirement_record_status \\\n'
+                '      "$predecessor_retirement" "$owner" "$state" committed || return 1\n'
+                '  fi',
+                ':',
+            ),
+            (
+                'test "$successor_validation_status" -eq 1',
+                'test "$successor_validation_status" -eq 1 || exit 100',
+            ),
+        ),
+    ),
+    run_mutation_control(
+        "final-validation-after-publication",
+        '    if test "${SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE:-0}" = 1; then\n'
+        '      return 1\n'
+        '    fi\n'
+        '    cq_validate_podman_state_record \\\n'
+        '      "$state" "$owner" "$store" "$ownership_output" unready || return 1',
+        '    if test "${SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE:-0}" = 1; then\n'
+        '      /usr/bin/mv --no-target-directory \\\n'
+        '        "$ownership_output" "$state/store-ownership.json" || return 1\n'
+        '      /usr/bin/rm -- "$transition_unready" || return 1\n'
+        '      return 1\n'
+        '    fi\n'
+        '    cq_validate_podman_state_record \\\n'
+        '      "$state" "$owner" "$store" "$ownership_output" unready || return 1',
+        101,
+    ),
+    run_mutation_control(
+        "early-retirement-blocker-removed",
+        'test "$record_write_status" -eq 125 || exit 102',
+        'rm "$record_write_state/store-retirement-reconciliation.json"\n'
+        'test "$record_write_status" -eq 125 || exit 102',
+        102,
+    ),
 ]
+if len(calls) != 46:
+    fail(f"expected forty-six version/action adapter calls, observed {len(calls)}")
+
+
+def global_argv(call_state: Path) -> list[str]:
+    return [
+        "--root", str(call_state / "root"),
+        "--runroot", str(call_state / "runroot"),
+        "--storage-driver", "overlay",
+        "--runtime", str(adapters["crun"]),
+        "--conmon", str(adapters["conmon"]),
+        "--cgroup-manager", "cgroupfs",
+        "--events-backend", "file",
+        "--hooks-dir", str(call_state / "hooks"),
+    ]
+
+
+for call in calls:
+    argv = call["argv"]
+    if "--root" not in argv:
+        fail("adapter call omitted the bounded root")
+    call_state = Path(argv[argv.index("--root") + 1]).parent
+    expected_environment = {
+        "CONTAINERS_CONF": str(call_state / "config/containers/containers.conf"),
+        "HOME": str(call_state / "home"),
+        "PATH": "/usr/bin:/bin",
+        "PODMAN_NO_PAUSE_PROCESS": "1",
+        "XDG_CONFIG_HOME": str(call_state / "config"),
+        "XDG_RUNTIME_DIR": str(call_state / "runtime"),
+    }
+    environment = dict(call["environment"])
+    if environment.pop("LC_CTYPE", None) != "C.UTF-8":
+        fail("adapter locale initialization changed")
+    if environment != expected_environment:
+        fail("adapter call did not receive the exact no-pause environment")
+    if argv[: len(global_argv(call_state))] != global_argv(call_state):
+        fail("adapter call escaped the bounded controller argv")
+
+for transition_state in (
+    mapped_storage_parent / "synthetic-task/acquisition",
+    mapped_storage_parent / "synthetic-task/construction",
+    mapped_storage_parent / "successor-writer-failure/acquisition",
+    mapped_storage_parent / "successor-mode-failure/acquisition",
+    mapped_storage_parent / "successor-authentication-failure/acquisition",
+    mapped_storage_parent / "successor-final-validation-failure/acquisition",
+    mapped_storage_parent / "terminal-control/acquisition",
+):
+    matching = [
+        call for call in calls
+        if call["argv"] == global_argv(transition_state) + ["system", "reset", "--force"]
+    ]
+    if len(matching) != 1:
+        fail(f"bounded transition reset changed: {transition_state}")
 
 case_actions = {
     "success": ["image", "exists", "synthetic"],
     "action-failure": ["image", "exists", "synthetic-failure"],
     "changed-input": ["debug", "mutate-input", str(input_path)],
 }
-for index, (name, action) in enumerate(case_actions.items()):
-    version_call, action_call = calls[index * 2 : index * 2 + 2]
-    version_environment = dict(version_call["environment"])
-    action_environment = dict(action_call["environment"])
-    if version_environment.pop("LC_CTYPE", None) != "C.UTF-8":
-        fail(f"{name} version adapter locale initialization changed")
-    if action_environment.pop("LC_CTYPE", None) != "C.UTF-8":
-        fail(f"{name} action adapter locale initialization changed")
-    if version_environment != expected_environment:
-        fail(f"{name} version call did not receive the exact no-pause environment")
-    if action_environment != expected_environment:
-        fail(f"{name} action call did not receive the exact no-pause environment")
-    if version_call["argv"] != global_argv + ["version"]:
-        fail(f"{name} version adapter argv differs from the controller argv")
-    if action_call["argv"] != global_argv + action:
+for name, action in case_actions.items():
+    action_calls = [
+        call for call in calls
+        if call["argv"] == global_argv(state) + action
+    ]
+    if len(action_calls) != 1:
         fail(f"{name} action adapter argv differs from the controller argv")
 
     receipt = receipts / "controller" / name
@@ -318,7 +1951,7 @@ for index, (name, action) in enumerate(case_actions.items()):
         "PODMAN_NO_PAUSE_PROCESS=1",
         "PATH=/usr/bin:/bin",
     ]
-    command_argv = [str(adapters["podman"]), *global_argv]
+    command_argv = [str(adapters["podman"]), *global_argv(state)]
     if version_receipt != environment_argv + command_argv + ["version"]:
         fail(f"{name} version receipt does not bind the executed environment and argv")
     if action_receipt != environment_argv + command_argv + action:
@@ -337,16 +1970,269 @@ for index, (name, action) in enumerate(case_actions.items()):
             if digest(receipt / relative) != expected_digest:
                 fail(f"{name} receipt digest mismatch: {relative}")
 
+nonreset_state = mapped_storage_parent / "preexisting-nonreset-receipt/acquisition"
+nonreset_action = ["image", "exists", "synthetic"]
+nonreset_action_calls = [
+    call for call in calls
+    if call["argv"] == global_argv(nonreset_state) + nonreset_action
+]
+if len(nonreset_action_calls) != 1:
+    fail("prior non-reset receipt action changed")
+nonreset_receipt = receipts / "controller/preexisting-nonreset-receipt-reset"
+nonreset_environment_argv = [
+    "/usr/bin/env", "-i",
+    f"HOME={nonreset_state / 'home'}",
+    f"XDG_CONFIG_HOME={nonreset_state / 'config'}",
+    f"XDG_RUNTIME_DIR={nonreset_state / 'runtime'}",
+    f"CONTAINERS_CONF={nonreset_state / 'config/containers/containers.conf'}",
+    "PODMAN_NO_PAUSE_PROCESS=1",
+    "PATH=/usr/bin:/bin",
+]
+nonreset_command_argv = [
+    str(adapters["podman"]), *global_argv(nonreset_state)
+]
+if shlex.split(
+    (nonreset_receipt / "version-argv.txt").read_text()
+) != nonreset_environment_argv + nonreset_command_argv + ["version"]:
+    fail("prior non-reset version receipt changed")
+if shlex.split(
+    (nonreset_receipt / "argv.txt").read_text()
+) != nonreset_environment_argv + nonreset_command_argv + nonreset_action:
+    fail("prior non-reset action receipt changed")
+nonreset_manifest = (nonreset_receipt / "receipt.sha256").read_text().splitlines()
+if [line.split("  ", 1)[1] for line in nonreset_manifest] != [
+    "controller.sha256", "versions.txt", "version-argv.txt",
+    "argv.txt", "status.txt",
+]:
+    fail("prior non-reset receipt manifest shape changed")
+for line in nonreset_manifest:
+    expected_digest, relative = line.split("  ", 1)
+    if digest(nonreset_receipt / relative) != expected_digest:
+        fail(f"prior non-reset receipt digest mismatch: {relative}")
+
+for reset_state in (
+    mapped_storage_parent / "preexisting-receipt/acquisition",
+    mapped_storage_parent / "retirement-failure/acquisition",
+    mapped_storage_parent / "inventory-failure/acquisition",
+    mapped_storage_parent / "conversion-failure/acquisition",
+    mapped_storage_parent / "retained-removal/acquisition",
+    mapped_storage_parent / "retained-mutation/acquisition",
+    state,
+):
+    reset_calls = [
+        call for call in calls
+        if call["argv"] == global_argv(reset_state) + ["system", "reset", "--force"]
+    ]
+    if len(reset_calls) != 1:
+        fail(f"retirement did not use one bounded system-reset action: {reset_state}")
+
+argv_write_reset_calls = [
+    call for call in calls
+    if call["argv"] == global_argv(
+        mapped_storage_parent / "argv-write-failure/acquisition"
+    ) + ["system", "reset", "--force"]
+]
+if argv_write_reset_calls:
+    fail("argv receipt failure invoked reset")
+
+nonreset_collision_reset_calls = [
+    call for call in calls
+    if call["argv"] == global_argv(nonreset_state) + ["system", "reset", "--force"]
+]
+if nonreset_collision_reset_calls:
+    fail("prior non-reset receipt collision invoked reset")
+
+for rejected_state in (
+    mapped_storage_parent / "unsafe-receipt-root/acquisition",
+    mapped_storage_parent / "unsafe-receipt-runroot/acquisition",
+    mapped_storage_parent / "unsafe-retirement-child/acquisition",
+):
+    rejected_reset_calls = [
+        call for call in calls
+        if call["argv"] == global_argv(rejected_state) + ["system", "reset", "--force"]
+    ]
+    if rejected_reset_calls:
+        fail(f"unsafe receipt destination invoked reset: {rejected_state}")
+
+retirement_record = json.loads(
+    (receipts / "storage-retirement/executor-retirement.json").read_text()
+)
+if retirement_record != {
+    "controller_stage": "reset",
+    "controller_status": 0,
+    "driver": "overlay",
+    "engine_attempted": True,
+    "engine_receipt": "controller/executor-retirement-reset/receipt.sha256",
+    "engine_receipt_sha256": digest(
+        receipts / "controller/executor-retirement-reset/receipt.sha256"
+    ),
+    "engine_status": 0,
+    "evidence": {
+        "path": str(
+            receipts / "storage-retirement/executor-retirement-evidence"
+        ),
+        "sha256": digest(work / "retained-evidence.sha256"),
+    },
+    "inventory_status": "complete",
+    "outcome": "retired",
+    "owner": owner,
+    "reason": None,
+    "reconciliation_required": False,
+    "reset_attempted": True,
+    "remaining_owned_resources": [],
+    "root": str(state / "root"),
+    "runroot": str(state / "runroot"),
+    "schema": "io.nisavid.codiquary.podman-store-retirement/v1",
+    "state": str(state),
+    "store": store,
+}:
+    fail("successful retirement record changed")
+
+for name, reason in (
+    ("missing-evidence", "retained-evidence-missing"),
+    ("changed-evidence", "retained-evidence-changed"),
+    ("inside-evidence", "retained-evidence-inside-reset-target"),
+    ("retention-failure", "retained-evidence-copy-failed"),
+    ("evidence-read-failure", "retained-evidence-read-failed"),
+):
+    record = json.loads(
+        (
+            receipts
+            / f"storage-retirement/{name}-reconciliation.json"
+        ).read_text()
+    )
+    if (
+        record["reason"] != reason
+        or record["controller_stage"] != "not-started"
+        or record["controller_status"] is not None
+        or record["engine_attempted"] is not False
+        or record["engine_status"] is not None
+        or record["inventory_status"] != "not-attempted"
+        or record["reset_attempted"] is not False
+    ):
+        fail(f"{name} reconciliation stop changed")
+
+reset_failure = json.loads(
+    (receipts / "storage-retirement/failed-retirement.json").read_text()
+)
+if (
+    reset_failure["controller_stage"] != "reset"
+    or reset_failure["controller_status"] != 37
+    or reset_failure["engine_attempted"] is not True
+    or reset_failure["engine_status"] != 37
+    or reset_failure["inventory_status"] != "not-attempted"
+    or reset_failure["remaining_owned_resources"] is not None
+    or reset_failure["reason"] != "reset-failed"
+    or reset_failure["reset_attempted"] is not True
+):
+    fail("reset failure reconciliation record changed")
+inventory_failure = json.loads(
+    (receipts / "storage-retirement/inventory-failure.json").read_text()
+)
+if (
+    inventory_failure["controller_stage"] != "reset"
+    or inventory_failure["controller_status"] != 0
+    or inventory_failure["engine_status"] != 0
+    or inventory_failure["inventory_status"] != "failed"
+    or inventory_failure["remaining_owned_resources"] is not None
+    or inventory_failure["reason"] != "inventory-traversal-failed"
+    or inventory_failure["reset_attempted"] is not True
+):
+    fail("inventory failure reconciliation record changed")
+
+conversion_failure = json.loads(
+    (receipts / "storage-retirement/conversion-failure.json").read_text()
+)
+if (
+    conversion_failure["controller_status"] != 0
+    or conversion_failure["engine_status"] != 0
+    or conversion_failure["inventory_status"] != "failed"
+    or conversion_failure["remaining_owned_resources"] is not None
+    or conversion_failure["reason"] != "inventory-conversion-failed"
+):
+    fail("inventory conversion failure reconciliation record changed")
+
+for name, reason in (
+    ("retained-removal", "retained-evidence-post-reset-missing"),
+    ("retained-mutation", "retained-evidence-post-reset-changed"),
+):
+    record = json.loads((receipts / f"storage-retirement/{name}.json").read_text())
+    if (
+        record["controller_status"] != 0
+        or record["engine_status"] != 0
+        or record["inventory_status"] != "complete"
+        or record["remaining_owned_resources"] != []
+        or record["outcome"] != "reconciliation-required"
+        or record["reason"] != reason
+    ):
+        fail(f"{name} post-reset reconciliation record changed")
+
+for name, stage, attempted in (
+    ("controller-preflight", "preflight", False),
+    ("version-failure", "version", False),
+):
+    record = json.loads((receipts / f"storage-retirement/{name}.json").read_text())
+    if (
+        record["controller_stage"] != stage
+        or record["controller_status"] != 125
+        or record["engine_attempted"] is not attempted
+        or record["engine_status"] is not None
+        or record["reset_attempted"] is not attempted
+        or record["inventory_status"] != "not-attempted"
+        or record["reason"] != f"controller-{stage}-failed"
+    ):
+        fail(f"{name} controller-stage record changed")
+
+case_status_rows = [line.split("\t", 1) for line in (work / "case-statuses.tsv").read_text().splitlines()]
+if any(len(row) != 2 or not row[1].isdigit() for row in case_status_rows):
+    fail("case status journal is malformed")
+case_statuses = {name: int(value) for name, value in case_status_rows}
+if len(case_statuses) != len(case_status_rows):
+    fail("case status journal contains duplicate labels")
+
 result = {
     "adaptations": adaptations,
+    "case_statuses": case_statuses,
     "cases": {
-        "action-failure": {"recorded_status": 37, "receipt_complete": True},
-        "changed-input": {"status": 125, "receipt_complete": False},
-        "changed-mode": {"status": 125, "controller_invoked": False},
+        "action-failure": {"recorded_status": case_statuses["action-failure"], "receipt_complete": True},
+        "changed-input": {"status": case_statuses["changed-input"], "receipt_complete": False},
+        "changed-mode": {"status": case_statuses["changed-mode"], "controller_invoked": False},
+        "controller-preflight-failure": {"status": case_statuses["controller-preflight"], "reset_attempted": False},
+        "controller-version-failure": {"status": case_statuses["version-failure"], "reset_attempted": False},
+        "controller-argv-receipt-failure": {"status": case_statuses["argv-write-failure"], "reset_attempted": False},
+        "controller-preexisting-nonreset-receipt": {"status": case_statuses["preexisting-nonreset-receipt"], "prior_receipt_status": case_statuses["preexisting-nonreset-receipt-complete"], "reset_attempted": False},
+        "controller-preexisting-receipt": {"status": case_statuses["preexisting-receipt"], "reset_attempted": False},
+        "evidence-read-failure": {"status": case_statuses["evidence-read-failure"], "durable_stop": True},
+        "inventory-conversion-failure": {"status": case_statuses["conversion-failure"], "durable_stop": True},
         "omitted-evidence": {"receipt_accepted": False},
+        "post-reset-retained-mutation": {"status": case_statuses["retained-mutation"], "durable_stop": True},
+        "post-reset-retained-removal": {"status": case_statuses["retained-removal"], "durable_stop": True},
+        "retirement-evidence-failure": {"status": case_statuses["missing-evidence"], "controller_invoked": False},
+        "retirement-evidence-changed": {"status": case_statuses["changed-evidence"], "controller_invoked": False},
+        "retirement-evidence-inside-reset": {"status": case_statuses["inside-evidence"], "controller_invoked": False},
+        "retirement-evidence-retention-failure": {"status": case_statuses["retention-failure"], "controller_invoked": False},
+        "retirement-foreign-target": {"status": case_statuses["foreign-target"], "controller_invoked": False},
+        "retirement-inventory-failure": {"status": case_statuses["inventory-failure"], "state_retained": True},
+        "retirement-first-traversal-failure": {"first_status": case_statuses["inventory-first-traversal"], "second_status": case_statuses["inventory-second-traversal"], "durable_stop": True},
+        "retirement-reset-failure": {"status": case_statuses["failed-retirement"], "state_retained": True},
+        "retirement-success": {"status": 0, "foreign_state_retained": True},
+        "store-transition-bypass": {"status": case_statuses["skipped-construction"], "controller_invoked": False},
+        "successor-writer-failure": {"status": case_statuses["successor-writer"], "authenticated": False},
+        "successor-mode-failure": {"status": case_statuses["successor-mode"], "authenticated": False},
+        "successor-authentication-failure": {"status": case_statuses["successor-authentication"], "authenticated": False},
+        "successor-final-validation-failure": {"status": case_statuses["successor-final-validation"], "durable_stop": True},
+        "unsafe-parent-or-owner": {"status": case_statuses["unsafe-parent"], "controller_invoked": False},
+        "unsafe-receipt-root": {"root_status": case_statuses["unsafe-receipt-root"], "runroot_status": case_statuses["unsafe-receipt-runroot"]},
+        "unsafe-retirement-child": {"status": case_statuses["unsafe-retirement-child"], "durable_stop": True},
         "success": {"recorded_status": 0, "receipt_complete": True},
     },
     "adapted_controller_sha256": hashlib.sha256(controller.encode()).hexdigest(),
+    "filesystem_adaptation": {
+        "occurrences": storage_parent_occurrences,
+        "production": "/var/tmp/codiquary-exact-target-tough",
+        "synthetic": str(mapped_storage_parent),
+    },
+    "mutation_controls": mutation_controls,
     "guide_sha256": digest(guide_path),
     "process_identity_contract": "separate FIFO and live Bash PID/starttime/UID/exe receipts",
     "received_controller_sha256": received_controller_sha256,

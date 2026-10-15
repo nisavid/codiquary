@@ -60,11 +60,10 @@ struct ExpectedTarget {
     sha256: String,
 }
 
-fn error_chain(mut error: &(dyn Error + 'static)) -> String {
+fn error_chain(error: &(dyn Error + 'static)) -> String {
     let mut messages = vec![error.to_string()];
-    while let Some(source) = error.source() {
+    if let Some(source) = error.source() {
         messages.push(source.to_string());
-        error = source;
     }
     messages.join(": ")
 }
