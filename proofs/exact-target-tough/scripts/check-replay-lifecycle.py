@@ -99,6 +99,7 @@ if start < 0 or end < 0:
 controller = guide[start:end]
 received_controller_sha256 = hashlib.sha256(controller.encode()).hexdigest()
 accepted_controllers = {
+    "b586e165951da030b55e4dba62819bc916f8b5b057b253908ecc83f57e45ebae",
     "f5fbd74532eac54c3d304ba94cbd95ba01abed5e84dcb4b5b000fdb601462af5",
     "c90a7657858f7d6aa67894a496299bae4c00fbbb2e103e973872eee1d60757c1",
     "fd9eb68f0bdd56abe2d5f58d28be4d40edc05c1a443fb3068cccd79924de3bd1",
@@ -294,6 +295,11 @@ early_blocker_publication_target = '''else:
 if controller.count(early_blocker_publication_target) != 1:
     fail("early retirement-blocker publication adaptation target changed")
 early_blocker_publication_synthetic = '''else:
+    if os.environ.get("SYNTHETIC_MALFORMED_EARLY_BLOCKER_EVIDENCE") == "1":
+        record["evidence"] = {"path": evidence}
+        record_bytes = (json.dumps(record, indent=2, sort_keys=True) + "\\n").encode()
+        marker["record_sha256"] = hashlib.sha256(record_bytes).hexdigest()
+        marker_bytes = (json.dumps(marker, indent=2, sort_keys=True) + "\\n").encode()
     if os.environ.get("SYNTHETIC_EARLY_STATE_MARKER_WRITE_FAILURE") == "1":
         with marker_path.open("xb") as stream:
             stream.write(b"")
@@ -322,7 +328,7 @@ adaptations.append(
     {
         "occurrences": 1,
         "production": "marker-first authenticated retirement-blocker publication",
-        "synthetic": "four environment-gated write/mode publication failures",
+        "synthetic": "four environment-gated write/mode failures and one closed-evidence failure",
         "synthetic_sha256": hashlib.sha256(
             early_blocker_publication_synthetic.encode()
         ).hexdigest(),
@@ -555,10 +561,13 @@ if test -f {shlex.quote(str(calls_path))}; then
 else
   record_write_calls_before=0
 fi
+record_write_stdout="$work/retirement-record-write-failure.stdout"
+record_write_stderr="$work/retirement-record-write-failure.stderr"
 if SYNTHETIC_RETIREMENT_RECORD_WRITE_FAILURE=1 cq_retire_podman_state \
     "$record_write_state" "$record_write_owner" acquisition \
     "$receipts" retirement-record-write-failure \
-    "$evidence" "$evidence_sha256"; then
+    "$evidence" "$evidence_sha256" \
+    >"$record_write_stdout" 2>"$record_write_stderr"; then
   record_write_status=0
 else
   record_write_status=$?
@@ -570,6 +579,17 @@ if test -f {shlex.quote(str(calls_path))}; then
 else
   record_write_calls_at_failure=0
 fi
+if CQ_RETIREMENT_IN_PROGRESS_STATE="$record_write_state" \
+    CQ_RETIREMENT_IN_PROGRESS_RECORD="$receipts/retirement-record-write-failure-reconciliation.json" \
+    cq_oci_controller "$record_write_state" "$record_write_owner" acquisition \
+      "$receipts" retirement-record-write-failure-ambient image exists synthetic; then
+  ambient_reset_status=0
+else
+  ambient_reset_status=$?
+fi
+printf '%s\t%s\n' retirement-public-ambient-reset "$ambient_reset_status" \
+  >> "$case_statuses"
+test "$ambient_reset_status" -eq 125 || exit 102
 cq_expect_status 1 retirement-record-write-failure-validation \
   cq_validate_podman_state "$record_write_state" "$record_write_owner" acquisition
 cq_expect_status 125 retirement-record-write-failure-controller \
@@ -595,16 +615,32 @@ test ! -e "$record_write_successor" || exit 102
 /usr/bin/python3 - "$work/retirement-record-write-failure-snapshot.json" \
   "$record_write_state" "$record_write_successor" "$record_write_status" \
   "$record_write_calls_before" "$record_write_calls_at_failure" \
-  "$record_write_calls_after" <<'PY_RETIREMENT_PUBLICATION_SNAPSHOT'
+  "$record_write_calls_after" "$case_statuses" \
+  "$record_write_stdout" "$record_write_stderr" \
+  "$receipts/retirement-record-write-failure-reconciliation.json" \
+  <<'PY_RETIREMENT_PUBLICATION_SNAPSHOT'
 import json
 from pathlib import Path
 import sys
 
-output, state, successor, status, calls_before, calls_at_failure, calls_after = sys.argv[1:]
+(
+    output, state, successor, status, calls_before, calls_at_failure,
+    calls_after, journal, stdout, stderr, retirement_record,
+) = sys.argv[1:]
 state_path = Path(state)
 paths = [state_path, *state_path.rglob("*")]
 snapshot = {{
-    "actual_status": int(status),
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "reconciliation_marker": str(
+            state_path / "store-retirement-reconciliation.json"
+        ),
+        "retirement_record": retirement_record,
+    }},
     "completion": {{"successor_exists": Path(successor).exists()}},
     "effects": {{
         "adapter_calls_after": int(calls_after),
@@ -612,7 +648,10 @@ snapshot = {{
         "adapter_calls_before": int(calls_before),
     }},
     "intended_gate": "normal-retirement-record-write",
-    "pre_cleanup_allocated_bytes": sum(path.lstat().st_blocks * 512 for path in paths),
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths if path.exists()
+    ),
     "readiness": {{
         "reconciliation_marker": (
             state_path / "store-retirement-reconciliation.json"
@@ -640,6 +679,9 @@ cq_assert_retirement_publication_failure() {{
   else
     publication_calls_before=0
   fi
+  publication_stdout="$work/$publication_label.stdout"
+  publication_stderr="$work/$publication_label.stderr"
+  {{
   case "$publication_label" in
     early-state-marker-write-failure)
       SYNTHETIC_EARLY_STATE_MARKER_WRITE_FAILURE=1 cq_retire_podman_state \
@@ -665,6 +707,12 @@ cq_assert_retirement_publication_failure() {{
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
+    early-malformed-blocker-evidence)
+      SYNTHETIC_MALFORMED_EARLY_BLOCKER_EVIDENCE=1 cq_retire_podman_state \
+        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_label" "$evidence" "$evidence_sha256" \
+        && publication_status=0 || publication_status=$?
+      ;;
     retirement-record-mode-failure)
       SYNTHETIC_RETIREMENT_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
         "$publication_state" "$publication_owner" acquisition "$receipts" \
@@ -685,6 +733,7 @@ cq_assert_retirement_publication_failure() {{
       ;;
     *) return 1 ;;
   esac
+  }} >"$publication_stdout" 2>"$publication_stderr"
   printf '%s\t%s\n' "$publication_label" "$publication_status" >> "$case_statuses"
   if test -f {shlex.quote(str(calls_path))}; then
     publication_calls_at_failure=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
@@ -717,17 +766,31 @@ cq_assert_retirement_publication_failure() {{
   /usr/bin/python3 - "$work/$publication_label-snapshot.json" \
     "$publication_state" "$publication_successor" "$publication_status" \
     "$publication_calls_before" "$publication_calls_at_failure" \
-    "$publication_calls_after" "$publication_gate" \
+    "$publication_calls_after" "$publication_gate" "$case_statuses" \
+    "$publication_stdout" "$publication_stderr" "$publication_record" \
     <<'PY_RETIREMENT_PUBLICATION_CASE_SNAPSHOT'
 import json
 from pathlib import Path
 import sys
 
-output, state, successor, status, calls_before, calls_at_failure, calls_after, gate = sys.argv[1:]
+(
+    output, state, successor, status, calls_before, calls_at_failure,
+    calls_after, gate, journal, stdout, stderr, retirement_record,
+) = sys.argv[1:]
 state_path = Path(state)
 paths = [state_path, *state_path.rglob("*")]
 snapshot = {{
-    "actual_status": int(status),
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "reconciliation_marker": str(
+            state_path / "store-retirement-reconciliation.json"
+        ),
+        "retirement_record": retirement_record,
+    }},
     "completion": {{"successor_exists": Path(successor).exists()}},
     "effects": {{
         "adapter_calls_after": int(calls_after),
@@ -735,7 +798,10 @@ snapshot = {{
         "adapter_calls_before": int(calls_before),
     }},
     "intended_gate": gate,
-    "pre_cleanup_allocated_bytes": sum(path.lstat().st_blocks * 512 for path in paths),
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths if path.exists()
+    ),
     "readiness": {{
         "reconciliation_marker": (
             state_path / "store-retirement-reconciliation.json"
@@ -758,6 +824,8 @@ cq_assert_retirement_publication_failure \
   early-reconciliation-record-write-failure early-reconciliation-record-write
 cq_assert_retirement_publication_failure \
   early-reconciliation-record-mode-failure early-reconciliation-record-mode
+cq_assert_retirement_publication_failure \
+  early-malformed-blocker-evidence closed-retirement-blocker-evidence
 cq_assert_retirement_publication_failure \
   retirement-record-mode-failure normal-retirement-record-mode
 cq_assert_retirement_publication_failure \
@@ -1077,9 +1145,12 @@ if test -f {shlex.quote(str(calls_path))}; then
 else
   final_failure_calls_before=0
 fi
+final_failure_stdout="$work/successor-final-validation-failure.stdout"
+final_failure_stderr="$work/successor-final-validation-failure.stderr"
 if SYNTHETIC_FINAL_TRANSITION_VALIDATION_FAILURE=1 cq_prepare_podman_state \
     "$final_failure_construction" "$final_failure_owner" construction \
-    "$final_failure_record"; then
+    "$final_failure_record" \
+    >"$final_failure_stdout" 2>"$final_failure_stderr"; then
   final_failure_status=0
 else
   final_failure_status=$?
@@ -1139,19 +1210,31 @@ fi
   "$case_statuses" "$final_failure_construction" "$final_failure_executor" \
   "$final_failure_calls_before" "$final_failure_calls_after" \
   "$final_failure_unready_before" "$final_failure_ownership_before" \
-  "$final_failure_status" <<'PY_FINAL_TRANSITION_FAILURE_SNAPSHOT'
+  "$final_failure_status" "$final_failure_stdout" "$final_failure_stderr" \
+  "$final_failure_record" \
+  <<'PY_FINAL_TRANSITION_FAILURE_SNAPSHOT'
 import json
 from pathlib import Path
 import sys
 
 (
     output, journal, construction, executor, calls_before, calls_after,
-    unready_before, ownership_before, status,
+    unready_before, ownership_before, status, stdout, stderr, retirement_record,
 ) = sys.argv[1:]
 construction_path = Path(construction)
 paths = [construction_path, *construction_path.rglob("*")]
 snapshot = {{
-    "actual_subprocess": {{"status": int(status)}},
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "reconciliation_marker": str(
+            construction_path / "store-transition-unready.json"
+        ),
+        "retirement_record": retirement_record,
+    }},
     "completion": {{
         "successor_ownership_published": ownership_before == "true",
     }},
@@ -1159,6 +1242,7 @@ snapshot = {{
         "adapter_calls_after": int(calls_after),
         "adapter_calls_before": int(calls_before),
     }},
+    "intended_gate": "final-transition-validation-before-publication",
     "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
     "pre_cleanup_allocated_bytes": sum(
         path.lstat().st_blocks * 512 for path in paths
@@ -1679,6 +1763,51 @@ cq_expect_status 1 successor-mismatched-marker cq_prepare_podman_state \
 mv "$terminal_marker.saved" "$terminal_marker"
 chmod 400 "$terminal_marker"
 
+cq_assert_noninteger_zero() {{
+  test "$#" -eq 3
+  zero_label=$1
+  zero_field=$2
+  zero_kind=$3
+  cp "$terminal_record" "$terminal_record.saved"
+  cp "$terminal_marker" "$terminal_marker.saved"
+  chmod 600 "$terminal_record" "$terminal_marker"
+  /usr/bin/python3 - "$terminal_record" "$terminal_marker" \
+    "$zero_field" "$zero_kind" <<'PY_NONINTEGER_ZERO'
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+record_path, marker_path, field, kind = sys.argv[1:]
+record_path = Path(record_path)
+marker_path = Path(marker_path)
+record = json.loads(record_path.read_text(encoding="utf-8"))
+record[field] = False if kind == "false" else 0.0
+record_bytes = (json.dumps(record, indent=2, sort_keys=True) + "\\n").encode()
+record_path.write_bytes(record_bytes)
+marker = json.loads(marker_path.read_text(encoding="utf-8"))
+marker["record_sha256"] = hashlib.sha256(record_bytes).hexdigest()
+marker_path.write_text(
+    json.dumps(marker, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+)
+os.chmod(record_path, 0o400)
+os.chmod(marker_path, 0o400)
+PY_NONINTEGER_ZERO
+  cq_expect_status 1 "$zero_label" cq_storage_retirement_status \
+    "$terminal_record" "$terminal_owner" -
+  mv "$terminal_record.saved" "$terminal_record"
+  mv "$terminal_marker.saved" "$terminal_marker"
+  chmod 400 "$terminal_record" "$terminal_marker"
+}}
+
+cq_assert_noninteger_zero terminal-controller-status-false \
+  controller_status false
+cq_assert_noninteger_zero terminal-controller-status-float-zero \
+  controller_status float
+cq_assert_noninteger_zero terminal-engine-status-false engine_status false
+cq_assert_noninteger_zero terminal-engine-status-float-zero engine_status float
+
 cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
 cq_prepare_podman_state "$terminal_successor" "$terminal_owner" construction \
   "$terminal_record"
@@ -1712,6 +1841,63 @@ if completed.returncode != 0:
         f"status={completed.returncode} stderr={completed.stderr.decode(errors='replace').strip()}"
     )
 
+common_snapshot_names = [
+    "retirement-record-write-failure",
+    "early-state-marker-write-failure",
+    "early-state-marker-mode-failure",
+    "early-reconciliation-record-write-failure",
+    "early-reconciliation-record-mode-failure",
+    "early-malformed-blocker-evidence",
+    "retirement-record-mode-failure",
+    "final-retirement-marker-write-failure",
+    "final-retirement-marker-mode-failure",
+    "successor-final-validation-failure",
+]
+common_snapshot_keys = {
+    "actual_subprocess",
+    "boundary",
+    "completion",
+    "effects",
+    "intended_gate",
+    "intended_journal",
+    "pre_cleanup_allocated_bytes",
+    "readiness",
+}
+common_case_evidence: dict[str, dict[str, object]] = {}
+for name in common_snapshot_names:
+    snapshot_path = work / f"{name}-snapshot.json"
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    if (
+        set(snapshot) != common_snapshot_keys
+        or set(snapshot["actual_subprocess"]) != {"status", "stderr", "stdout"}
+        or not isinstance(snapshot["actual_subprocess"]["status"], int)
+        or not isinstance(snapshot["actual_subprocess"]["stderr"], str)
+        or not isinstance(snapshot["actual_subprocess"]["stdout"], str)
+        or not isinstance(snapshot["boundary"], dict)
+        or not snapshot["boundary"]
+        or not isinstance(snapshot["intended_journal"], list)
+        or not snapshot["intended_journal"]
+        or type(snapshot["pre_cleanup_allocated_bytes"]) is not int
+        or snapshot["pre_cleanup_allocated_bytes"] <= 0
+    ):
+        fail(f"common lifecycle evidence is incomplete: {name}")
+    common_case_evidence[name] = {
+        "bytes": snapshot_path.stat().st_size,
+        "path": snapshot_path.name,
+        "sha256": digest(snapshot_path),
+    }
+
+disposed_common_roots = [
+    mapped_storage_parent / "retirement-record-write-failure",
+    *(
+        mapped_storage_parent / name
+        for name in common_snapshot_names[1:-1]
+    ),
+    mapped_storage_parent / "successor-final-validation-failure",
+]
+if any(path.exists() for path in disposed_common_roots):
+    fail("common lifecycle case disposal is incomplete")
+
 calls = [json.loads(line) for line in calls_path.read_text().splitlines()]
 
 
@@ -1728,11 +1914,23 @@ def run_mutation_control(
     control.mkdir(mode=0o700)
     control_parent = control / "mapped-var-tmp/codiquary-exact-target-tough"
     control_parent.mkdir(parents=True, mode=0o700)
+    adapter_digest_rebindings: list[tuple[str, str]] = []
     for adapter in adapters.values():
         destination = control / adapter.name
-        destination.write_bytes(adapter.read_bytes())
+        destination.write_text(
+            adapter.read_text(encoding="utf-8").replace(str(work), str(control)),
+            encoding="utf-8",
+        )
         destination.chmod(0o700)
+        if digest(adapter) != digest(destination):
+            adapter_digest_rebindings.append((digest(adapter), digest(destination)))
     control_source = harness_source.replace(target, replacement, 1)
+    for original_digest, adapted_digest in adapter_digest_rebindings:
+        if control_source.count(original_digest) != 1:
+            fail(f"mutation control adapter digest target changed: {label}")
+        control_source = control_source.replace(
+            original_digest, adapted_digest, 1
+        )
     if label != "early-retirement-blocker-removed":
         control_source = control_source.replace(
             "${CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-1}",
@@ -1762,7 +1960,32 @@ def run_mutation_control(
             f"mutation control did not reach its decisive assertion: {label} "
             f"status={observed.returncode} expected={expected_status}"
         )
-    return {"label": label, "status": observed.returncode}
+    receipt: dict[str, object] = {"label": label, "status": observed.returncode}
+    if label == "early-retirement-blocker-removed":
+        allocated_paths = [control, *control.rglob("*")]
+        receipt["causal_receipt"] = {
+            "actual_subprocess": {
+                "status": observed.returncode,
+                "stderr": observed.stderr.decode(errors="replace"),
+                "stdout": observed.stdout.decode(errors="replace"),
+            },
+            "effects": {
+                "adapter_calls": len(
+                    (control / "podman-calls.jsonl")
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                ),
+            },
+            "first_affected_operation": "retirement-public-ambient-reset",
+            "intended_gate": "authenticated early retirement blocker",
+            "intended_journal": (
+                control / "case-statuses.tsv"
+            ).read_text(encoding="utf-8").splitlines(),
+            "pre_cleanup_allocated_bytes": sum(
+                path.lstat().st_blocks * 512 for path in allocated_paths
+            ),
+        }
+    return receipt
 
 
 mutation_controls = [
@@ -1866,9 +2089,11 @@ mutation_controls = [
     ),
     run_mutation_control(
         "early-retirement-blocker-removed",
-        'test "$record_write_status" -eq 125 || exit 102',
+        '  "$record_write_status" >> "$case_statuses"\n'
+        'if test -f ',
+        '  "$record_write_status" >> "$case_statuses"\n'
         'rm "$record_write_state/store-retirement-reconciliation.json"\n'
-        'test "$record_write_status" -eq 125 || exit 102',
+        'if test -f ',
         102,
     ),
 ]
@@ -2233,6 +2458,7 @@ result = {
         "synthetic": str(mapped_storage_parent),
     },
     "mutation_controls": mutation_controls,
+    "common_case_evidence": common_case_evidence,
     "guide_sha256": digest(guide_path),
     "process_identity_contract": "separate FIFO and live Bash PID/starttime/UID/exe receipts",
     "received_controller_sha256": received_controller_sha256,

@@ -409,6 +409,14 @@ authenticates the same status. Each root and runroot traversal status is
 decisive before conversion; both traversals and the conversion must succeed
 before an empty inventory can be recorded.
 
+The public `cq_oci_controller` entry admits only ready state. Retirement passes
+its authenticated blocker record explicitly to the private
+`cq_retirement_reset_controller`, which admits only `system reset --force`.
+Ambient retirement variables grant no alternate path. The blocker evidence
+object contains exactly an absolute `path` and a lowercase
+`expected_sha256`. Controller and engine success statuses are integer zero;
+`false` and `0.0` are malformed status values.
+
 Define this controller once in the coordinator shell before construction,
 loading, inspection, or execution:
 
@@ -614,6 +622,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -632,12 +641,23 @@ for path in (marker_path, record_path):
         raise SystemExit("Podman retirement blocker ownership changed")
 record_bytes = record_path.read_bytes()
 record = json.loads(record_bytes)
+evidence = record.get("evidence")
+if (
+    not isinstance(evidence, dict)
+    or set(evidence) != {"expected_sha256", "path"}
+    or not isinstance(evidence["path"], str)
+    or not evidence["path"].startswith("/")
+    or "\n" in evidence["path"]
+    or not isinstance(evidence["expected_sha256"], str)
+    or re.fullmatch(r"[0-9a-f]{64}", evidence["expected_sha256"]) is None
+):
+    raise SystemExit("Podman retirement blocker evidence changed")
 if record != {
     "controller_stage": "not-started",
     "controller_status": None,
     "engine_attempted": False,
     "engine_status": None,
-    "evidence": record.get("evidence"),
+    "evidence": evidence,
     "inventory_status": "not-attempted",
     "outcome": "reconciliation-required",
     "owner": owner,
@@ -1022,8 +1042,10 @@ if (
     or record["reconciliation_required"] is not False
     or record["remaining_owned_resources"] != []
     or record["controller_stage"] != "reset"
+    or type(record["controller_status"]) is not int
     or record["controller_status"] != 0
     or record["engine_attempted"] is not True
+    or type(record["engine_status"]) is not int
     or record["engine_status"] != 0
     or record["inventory_status"] != "complete"
     or record["reason"] is not None
@@ -1109,8 +1131,11 @@ cq_storage_retirement_status() {
   cq_storage_retirement_record_status "$1" "$2" "$3" unconsumed
 }
 
-cq_oci_controller() {
-  test "$#" -ge 6 || return 125
+cq_oci_controller_internal() {
+  test "$#" -ge 8 || return 125
+  local admission=$1
+  local retirement_blocker=$2
+  shift 2 || return 125
   CQ_CONTROLLER_CURRENT_STAGE=preflight
   CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED=false
   local state=$1
@@ -1119,17 +1144,24 @@ cq_oci_controller() {
   local receipt_root=$4
   local receipt_name=$5
   shift 5 || return 125
-  if test "${CQ_RETIREMENT_IN_PROGRESS_STATE:-}" = "$state" \
-      && test -n "${CQ_RETIREMENT_IN_PROGRESS_RECORD:-}"; then
-    cq_validate_podman_state_record \
-      "$state" "$owner" "$store" "$state/store-ownership.json" retiring \
-      || return 125
-    cq_validate_podman_retirement_blocker \
-      "$state" "$owner" "$store" "$CQ_RETIREMENT_IN_PROGRESS_RECORD" \
-      || return 125
-  else
-    cq_validate_podman_state "$state" "$owner" "$store" || return 125
-  fi
+  case "$admission" in
+    ready)
+      test "$retirement_blocker" = - || return 125
+      cq_validate_podman_state "$state" "$owner" "$store" || return 125
+      ;;
+    retirement-reset)
+      test "$#" -eq 3 && test "$1" = system \
+        && test "$2" = reset && test "$3" = --force || return 125
+      [[ "$retirement_blocker" = /* \
+        && "$retirement_blocker" != *$'\n'* ]] || return 125
+      cq_validate_podman_state_record \
+        "$state" "$owner" "$store" "$state/store-ownership.json" retiring \
+        || return 125
+      cq_validate_podman_retirement_blocker \
+        "$state" "$owner" "$store" "$retirement_blocker" || return 125
+      ;;
+    *) return 125 ;;
+  esac
   [[ "$receipt_root" = /* && -d "$receipt_root" ]] || return 125
   [[ "$receipt_name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 125
   local ownership="$state/store-ownership.json"
@@ -1501,6 +1533,19 @@ PY_CONTROLLER_STDIN
   return "$status"
 }
 
+cq_oci_controller() {
+  cq_oci_controller_internal ready - "$@"
+}
+
+cq_retirement_reset_controller() {
+  test "$#" -eq 6 || return 125
+  local state=$1 owner=$2 store=$3 receipt_root=$4 receipt_name=$5
+  local retirement_blocker=$6
+  cq_oci_controller_internal retirement-reset "$retirement_blocker" \
+    "$state" "$owner" "$store" "$receipt_root" "$receipt_name" \
+    system reset --force
+}
+
 cq_record_podman_reconciliation_stop() {
   test "$#" -eq 8 || return 125
   local state=$1 owner=$2 store=$3 retirement_root=$4
@@ -1733,12 +1778,10 @@ PY_STORAGE_RETAIN_EVIDENCE
   fi
 
   local controller_status
-  local CQ_RETIREMENT_IN_PROGRESS_STATE=$state
-  local CQ_RETIREMENT_IN_PROGRESS_RECORD=$initial_stop_record
   CQ_CONTROLLER_CURRENT_STAGE=preflight
   CQ_CONTROLLER_CURRENT_ACTION_ATTEMPTED=false
-  if cq_oci_controller "$state" "$owner" "$store" \
-    "$receipt_root" "$receipt_name-reset" system reset --force; then
+  if cq_retirement_reset_controller "$state" "$owner" "$store" \
+    "$receipt_root" "$receipt_name-reset" "$initial_stop_record"; then
     controller_status=0
   else
     controller_status=$?

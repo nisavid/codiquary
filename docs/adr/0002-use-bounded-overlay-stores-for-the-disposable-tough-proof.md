@@ -53,19 +53,30 @@ unready record. The transition then publishes ownership and removes the
 unready record as its final commit step. A writer, mode, or authentication
 failure leaves a durable authenticated unready record, publishes no usable
 successor, and blocks validation, controller use, retirement, and later
-allocation before any engine action. The executor may remain for the admitted phase
-sequence, then retires after all phase snapshots and final evidence are frozen.
-Retirement uses the same closed controller to reset only the exactly bound
-store. It first authenticates a task-owned receipt root and retained-copy
+allocation before any engine action. The executor may remain for the admitted
+phase sequence, then retires after all phase snapshots and final evidence are
+frozen. The public `cq_oci_controller` entry admits only a ready store and does
+not derive retirement authority from ambient variables. Retirement reaches
+reset through the private `cq_retirement_reset_controller` entry. That entry
+receives the authenticated retirement blocker as an explicit argument and
+admits only `system reset --force` against the exactly bound store. Its blocker
+record has a closed evidence object containing only an absolute `path` and a
+lowercase `expected_sha256` digest; the record and marker must authenticate
+before the controller runs.
+
+Retirement first authenticates a task-owned receipt root and retained-copy
 destination outside root and runroot, then retains and verifies the canonical
 evidence. The record distinguishes controller preflight, version, and reset
 stages from an actual reset attempt and engine status, using current-call state
-rather than a planned argv or an earlier receipt. Both inventory traversals
-have decisive status checks, and their conversion must succeed. After reset, the retained copy,
-retirement record, and matching marker must still authenticate. Successor
-preparation authenticates its complete marker and the retirement-record digest
-before returning; terminal retirement authenticates without naming a
-successor. Missing, changed, unreadable, unsafe, or inside-store evidence;
+rather than a planned argv or an earlier receipt. A successful controller or
+engine status is the integer `0`;
+booleans and floating-point zero are not status values. Both inventory
+traversals have decisive status checks, and their
+conversion must succeed. After reset, the retained copy, retirement record,
+and matching marker must still authenticate. Successor preparation
+authenticates its complete marker and the retirement-record digest before
+returning; terminal retirement authenticates without naming a successor.
+Missing, changed, unreadable, unsafe, or inside-store evidence;
 unsafe receipt placement; failed evidence retention or reset; incomplete
 inventory traversal or conversion; remaining resources; or failed post-reset
 authentication records `reconciliation-required` without inventing an engine
@@ -141,7 +152,10 @@ fresh admission facts are rebound. The overlay cases authenticate the complete
 retirement record and its engine receipt and retained evidence through the
 assembler and both caller gates. The assembler's three-entry transition
 snapshot is checked against freshly authenticated identities in both closed
-caller schemas. Python parsing, shell syntax, exact private
+caller schemas. The assembly input schema admits exactly the thirteen declared
+proposal paths. The review input admits exactly its five top-level fields,
+closed construction record, closed file identities, and complete produced path
+set. Python parsing, shell syntax, exact private
 and public block mirroring, and the fixed Rust and phase-command hashes remain
 source hand-back checks.
 
