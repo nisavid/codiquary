@@ -64,7 +64,24 @@ record has a closed evidence object containing only an absolute `path` and a
 lowercase `expected_sha256` digest; the record and marker must authenticate
 before the controller runs.
 
-Retirement first authenticates a task-owned receipt root and retained-copy
+Retirement uses these guard states. `retiring` is derived from the state-local
+blocker; it is not a new field in the ownership record.
+
+| Step | Required behavior |
+| --- | --- |
+| Ready preflight | Authenticate the ready store and safe receipt parent, and check the evidence path and digest shape before beginning retirement. |
+| Blocker publication | Publish and authenticate the mode-0400 `store-retirement-reconciliation.json` marker and its bound reconciliation record before creating the retirement directory, retaining evidence, or invoking reset. |
+| Retiring | Keep ordinary validation, public controller calls, repeated retirement, and successor allocation blocked. Only the private fixed reset entry may admit the authenticated retiring store. |
+| Failure while retiring | Keep the published blocker and retained state when publication, retention, reset, inventory, or authentication fails before validated completion. A failure grants no retirement or successor authority. |
+| Validated completion | Authenticate the retirement record, retired marker, and retained evidence, and validate retirement before removing the state-local blocker. Validate the completed retirement again after removal; successor preparation independently authenticates that completed retirement before use. |
+
+On initial publication, the marker is published before its reconciliation record. An interrupted or
+malformed publication grants no reset exception: ordinary use rejects the
+marker, and the private reset path requires the complete authenticated pair.
+The final retirement record distinguishes the in-progress blocker from a
+completed retirement; the blocker is never itself completion evidence.
+
+After publishing the early blocker, retirement authenticates a retained-copy
 destination outside root and runroot, then retains and verifies the canonical
 evidence. The record distinguishes controller preflight, version, and reset
 stages from an actual reset attempt and engine status, using current-call state
@@ -115,6 +132,12 @@ and lifecycle identities, invocation, completion, review, and publication
 records. Any changed dependency invalidates later evidence and requires its
 gate to run again.
 
+The early blocker and derived `retiring` guard state are part of the current
+retirement protocol. Historical records without this ordering are not rewritten
+or treated as evidence that the blocker protected a retirement. Current source
+correspondence, conformance, and later runtime admission must establish the
+protocol before dependent use.
+
 This correction retains the public Rust proof test at SHA-256
 `b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
 and retains the phase command at SHA-256
@@ -159,10 +182,21 @@ set. Python parsing, shell syntax, exact private
 and public block mirroring, and the fixed Rust and phase-command hashes remain
 source hand-back checks.
 
+The source correspondence check binds every row of the retirement table and
+its ordering to the maintained controller and the lifecycle cases. Removing a
+load-bearing row or moving blocker publication after a protected operation must
+fail that existing check. Publication-failure cases preserve the blocker; the
+causal removal case removes it before the first protected operation.
+
 ## Threat-model impact
 
 Native overlay adds mount-backed graph state and makes cleanup correctness part
 of the proof boundary. The relevant failure modes and controls are:
+
+- Partial retirement publication: the state-local blocker closes ordinary use
+  before later fallible retirement work. The private exception requires the
+  authenticated marker/record pair and one fixed reset action; a failure while
+  retiring preserves the blocker, and removal follows validated completion.
 
 - Accidental or foreign deletion: exact canonical owner/store/state bindings,
   a read-only ownership record, and rejection of symlinks or default stores
