@@ -110,6 +110,12 @@ accepted_controllers = {
     "17408de34b010f16aed499b29d97f368ae95a4b38737bd51e48c0e4168d7c968",
     "789a93a563a99baaf32148094707a756495a035a7b648d0d45530c2f3d67007b",
     "3eb8928d0e4da3cd2749f0f3833c06912c563f98a403aacc5ec0bec983422634",
+    "39383e5e42573c6cbbe839573f987e66da43ced8ff1edce61882b7315c6bd29f",
+    "c2b1164a7a8e1b64fa09da72dccc7c7786d84e341266d2f18a893e2071646692",
+    "2e9db85da8262f3a3a223dca714bf8a3f89288ca6a66a30d3f289e621afae631",
+    "91d9530952fe5f091e8fa3db51a8c76aba159c92639aa1934fff4328a5e69991",
+    "79765a3576a3fe711f4109b2f72ea4bb86fe63e58660e4c016f859d4a2189364",
+    "68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f",
 }
 if received_controller_sha256 not in accepted_controllers:
     fail("controller bytes differ from the reviewed final or no-pause-removed form")
@@ -415,6 +421,29 @@ adaptations.append(
         ).hexdigest(),
     }
 )
+final_blocker_removal_target = (
+    '  /usr/bin/rm -- "$state/store-retirement-reconciliation.json" || return 125'
+)
+if controller.count(final_blocker_removal_target) != 1:
+    fail("final retirement-blocker removal adaptation target changed")
+controller = controller.replace(
+    final_blocker_removal_target,
+    '  if test "${SYNTHETIC_FINAL_BLOCKER_REMOVAL_FAILURE:-0}" = 1; then\n'
+    '    return 125\n'
+    '  fi\n'
+    + final_blocker_removal_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "final state-local retirement-blocker removal",
+        "synthetic": "an environment-gated failure before final blocker removal",
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_FINAL_BLOCKER_REMOVAL_FAILURE=1"
+        ).hexdigest(),
+    }
+)
 for name, production in (
     ("podman", "/usr/bin/podman"),
     ("crun", "/usr/bin/crun"),
@@ -550,6 +579,106 @@ evidence="$work/retained-evidence.sha256"
 printf '%s\n' retained-before-retirement > "$evidence"
 evidence_sha256=$(/usr/bin/sha256sum "$evidence")
 evidence_sha256=${{evidence_sha256%% *}}
+
+cq_assert_malformed_evidence_preflight() {{
+  test "$#" -eq 3
+  malformed_destination=$1
+  malformed_kind=$2
+  malformed_label="malformed-$malformed_destination-$malformed_kind"
+  malformed_owner=$malformed_label
+  malformed_root={shlex.quote(str(mapped_storage_parent))}/$malformed_owner
+  malformed_state="$malformed_root/acquisition"
+  cq_prepare_podman_state "$malformed_state" "$malformed_owner" acquisition -
+  case "$malformed_destination" in
+    root|runroot) malformed_receipts="$malformed_state/$malformed_destination" ;;
+    receipts) malformed_receipts="$receipts" ;;
+    *) return 1 ;;
+  esac
+  malformed_evidence="$evidence"
+  malformed_sha256=$evidence_sha256
+  case "$malformed_kind" in
+    relative) malformed_evidence=relative-evidence ;;
+    newline) malformed_evidence="$work/malformed-evidence"$'\npath' ;;
+    digest) malformed_sha256=ABC123 ;;
+    *) return 1 ;;
+  esac
+  if test -f {shlex.quote(str(calls_path))}; then
+    malformed_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    malformed_calls_before=0
+  fi
+  malformed_stdout="$work/$malformed_label.stdout"
+  malformed_stderr="$work/$malformed_label.stderr"
+  if cq_retire_podman_state "$malformed_state" "$malformed_owner" acquisition \
+      "$malformed_receipts" "$malformed_label" \
+      "$malformed_evidence" "$malformed_sha256" \
+      >"$malformed_stdout" 2>"$malformed_stderr"; then
+    malformed_status=0
+  else
+    malformed_status=$?
+  fi
+  printf '%s\t%s\n' "$malformed_label" "$malformed_status" >> "$case_statuses"
+  if test -f {shlex.quote(str(calls_path))}; then
+    malformed_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+  else
+    malformed_calls_after=0
+  fi
+  test "$malformed_status" -eq 125 || exit 104
+  test ! -e "$malformed_state/store-retirement-reconciliation.json" || exit 104
+  test ! -e "$malformed_receipts/$malformed_label-reconciliation.json" || exit 104
+  cq_expect_status 0 "$malformed_label-ready" \
+    cq_validate_podman_state "$malformed_state" "$malformed_owner" acquisition
+  test "$malformed_calls_after" -eq "$malformed_calls_before" || exit 104
+  /usr/bin/python3 - "$work/$malformed_label-snapshot.json" \
+    "$malformed_state" "$malformed_status" "$malformed_calls_before" \
+    "$malformed_calls_after" "$malformed_stdout" "$malformed_stderr" \
+    "$case_statuses" <<'PY_MALFORMED_PREFLIGHT_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, state, status, calls_before, calls_after, stdout, stderr, journal,
+) = sys.argv[1:]
+state_path = Path(state)
+paths = [state_path, *state_path.rglob("*")]
+snapshot = {{
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "reconciliation_marker": str(
+            state_path / "store-retirement-reconciliation.json"
+        ),
+    }},
+    "completion": {{"ready_state_retained": True}},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_gate": "complete-retirement-evidence-syntax-preflight",
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths if path.exists()
+    ),
+    "readiness": {{"reconciliation_marker": False}},
+}}
+Path(output).write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\\n")
+PY_MALFORMED_PREFLIGHT_SNAPSHOT
+  /usr/bin/chmod -R u+rwX "$malformed_root"
+  /usr/bin/rm -rf -- "$malformed_root"
+  test ! -e "$malformed_root"
+}}
+
+for malformed_destination in root runroot; do
+  for malformed_kind in relative newline digest; do
+    cq_assert_malformed_evidence_preflight \
+      "$malformed_destination" "$malformed_kind" "$case_statuses"
+  done
+done
+cq_assert_malformed_evidence_preflight receipts newline "$case_statuses"
 
 if test "${{CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-1}}" = 1; then
 record_write_owner=retirement-record-write-failure
@@ -834,12 +963,116 @@ cq_assert_retirement_publication_failure \
   final-retirement-marker-mode-failure final-retirement-marker-mode
 fi
 
+final_removal_owner=final-blocker-removal-failure
+final_removal_root={shlex.quote(str(mapped_storage_parent / "final-blocker-removal-failure"))}
+final_removal_state="$final_removal_root/acquisition"
+final_removal_successor="$final_removal_root/construction"
+cq_prepare_podman_state "$final_removal_state" "$final_removal_owner" acquisition -
+if test -f {shlex.quote(str(calls_path))}; then
+  final_removal_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  final_removal_calls_before=0
+fi
+final_removal_stdout="$work/final-blocker-removal-failure.stdout"
+final_removal_stderr="$work/final-blocker-removal-failure.stderr"
+if SYNTHETIC_FINAL_BLOCKER_REMOVAL_FAILURE=1 cq_retire_podman_state \
+    "$final_removal_state" "$final_removal_owner" acquisition \
+    "$receipts" final-blocker-removal-failure \
+    "$evidence" "$evidence_sha256" \
+    >"$final_removal_stdout" 2>"$final_removal_stderr"; then
+  final_removal_status=0
+else
+  final_removal_status=$?
+fi
+printf '%s\t%s\n' final-blocker-removal-failure \
+  "$final_removal_status" >> "$case_statuses"
+final_removal_record="$receipts/storage-retirement/final-blocker-removal-failure.json"
+cq_expect_status 1 final-blocker-removal-failure-validation \
+  cq_storage_retirement_status "$final_removal_record" \
+    "$final_removal_owner" "$final_removal_successor"
+cq_expect_status 1 final-blocker-removal-failure-ready-validation \
+  cq_validate_podman_state "$final_removal_state" \
+    "$final_removal_owner" acquisition
+cq_expect_status 125 final-blocker-removal-failure-controller \
+  cq_oci_controller "$final_removal_state" "$final_removal_owner" acquisition \
+    "$receipts" final-blocker-removal-failure-blocked image exists synthetic
+cq_expect_status 125 final-blocker-removal-failure-retirement \
+  cq_retire_podman_state "$final_removal_state" "$final_removal_owner" acquisition \
+    "$receipts" final-blocker-removal-failure-repeat \
+    "$evidence" "$evidence_sha256"
+cq_expect_status 1 final-blocker-removal-failure-allocation \
+  cq_prepare_podman_state "$final_removal_successor" \
+    "$final_removal_owner" construction "$final_removal_record"
+if test -f {shlex.quote(str(calls_path))}; then
+  final_removal_calls_after=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
+else
+  final_removal_calls_after=0
+fi
+test "$final_removal_status" -eq 125 || exit 103
+test -f "$final_removal_state/store-retirement-reconciliation.json" || exit 103
+test -f "$final_removal_state/store-retired.json" || exit 103
+test ! -e "$final_removal_successor" || exit 103
+test "$final_removal_calls_after" -eq "$((final_removal_calls_before + 2))" \
+  || exit 103
+/usr/bin/python3 - "$work/final-blocker-removal-failure-snapshot.json" \
+  "$final_removal_state" "$final_removal_successor" \
+  "$final_removal_status" "$final_removal_calls_before" \
+  "$final_removal_calls_after" "$case_statuses" \
+  "$final_removal_stdout" "$final_removal_stderr" \
+  "$final_removal_record" <<'PY_FINAL_BLOCKER_REMOVAL_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+(
+    output, state, successor, status, calls_before, calls_after,
+    journal, stdout, stderr, retirement_record,
+) = sys.argv[1:]
+state_path = Path(state)
+paths = [state_path, *state_path.rglob("*")]
+snapshot = {{
+    "actual_subprocess": {{
+        "status": int(status),
+        "stderr": Path(stderr).read_text(encoding="utf-8"),
+        "stdout": Path(stdout).read_text(encoding="utf-8"),
+    }},
+    "boundary": {{
+        "reconciliation_marker": str(
+            state_path / "store-retirement-reconciliation.json"
+        ),
+        "retirement_record": retirement_record,
+    }},
+    "completion": {{"successor_exists": Path(successor).exists()}},
+    "effects": {{
+        "adapter_calls_after": int(calls_after),
+        "adapter_calls_before": int(calls_before),
+    }},
+    "intended_gate": "completed-retirement-requires-blocker-absence",
+    "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+    "pre_cleanup_allocated_bytes": sum(
+        path.lstat().st_blocks * 512 for path in paths if path.exists()
+    ),
+    "readiness": {{
+        "reconciliation_marker": (
+            state_path / "store-retirement-reconciliation.json"
+        ).exists(),
+        "retired_marker": (state_path / "store-retired.json").exists(),
+    }},
+}}
+Path(output).write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\\n")
+PY_FINAL_BLOCKER_REMOVAL_SNAPSHOT
+/usr/bin/chmod -R u+rwX "$final_removal_root"
+/usr/bin/rm -rf -- "$final_removal_root"
+test ! -e "$final_removal_root"
+
 acquisition_state={shlex.quote(str(mapped_storage_parent / "synthetic-task" / "acquisition"))}
 construction_state={shlex.quote(str(mapped_storage_parent / "synthetic-task" / "construction"))}
 cq_prepare_podman_state "$acquisition_state" "$owner" acquisition -
 cq_retire_podman_state "$acquisition_state" "$owner" acquisition \
   "$receipts" acquisition-transition "$evidence" "$evidence_sha256"
 acquisition_retirement="$receipts/storage-retirement/acquisition-transition.json"
+cq_expect_status 1 acquisition-is-not-executor-closure \
+  cq_storage_retirement_status "$acquisition_retirement" "$owner" -
 cq_expect_status 1 skipped-construction cq_prepare_podman_state \
   "$state" "$owner" executor "$acquisition_retirement"
 test ! -e "$state"
@@ -851,6 +1084,8 @@ cq_expect_status 1 reused-acquisition cq_prepare_podman_state \
 cq_retire_podman_state "$construction_state" "$owner" construction \
   "$receipts" construction-transition "$evidence" "$evidence_sha256"
 construction_retirement="$receipts/storage-retirement/construction-transition.json"
+cq_expect_status 1 construction-is-not-executor-closure \
+  cq_storage_retirement_status "$construction_retirement" "$owner" -
 cq_prepare_podman_state "$state" "$owner" executor \
   "$construction_retirement"
 test -f "$construction_state/store-successor.json"
@@ -1450,6 +1685,10 @@ for unsafe_destination in root runroot; do
   unsafe_receipt_record="$unsafe_receipt_state/unsafe-$unsafe_destination-reconciliation.json"
   test -f "$unsafe_receipt_record" || exit 97
   test -f "$unsafe_receipt_state/store-retirement-reconciliation.json" || exit 97
+  cq_expect_status 0 "unsafe-receipt-$unsafe_destination-blocker-authentication" \
+    cq_validate_podman_retirement_blocker "$unsafe_receipt_state" \
+      "$unsafe_receipt_owner" acquisition "$unsafe_receipt_record" \
+      receipt-destination-inside-reset-target
   cq_assert_reconciliation_stop "$unsafe_receipt_state" \
     "$unsafe_receipt_owner" "$unsafe_receipt_record" \
     "unsafe-receipt-$unsafe_destination"
@@ -1721,7 +1960,8 @@ cq_retire_podman_state "$terminal_state" "$terminal_owner" acquisition \
 terminal_record="$receipts/storage-retirement/terminal-control.json"
 terminal_retained="$receipts/storage-retirement/terminal-control-evidence"
 terminal_marker="$terminal_state/store-retired.json"
-cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 terminal-acquisition-is-not-executor-closure \
+  cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
 
 mv "$terminal_retained" "$terminal_retained.saved"
 cq_expect_status 1 terminal-missing-retained cq_storage_retirement_status \
@@ -1808,7 +2048,8 @@ cq_assert_noninteger_zero terminal-controller-status-float-zero \
 cq_assert_noninteger_zero terminal-engine-status-false engine_status false
 cq_assert_noninteger_zero terminal-engine-status-float-zero engine_status float
 
-cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
+cq_expect_status 1 terminal-acquisition-still-not-executor-closure \
+  cq_storage_retirement_status "$terminal_record" "$terminal_owner" -
 cq_prepare_podman_state "$terminal_successor" "$terminal_owner" construction \
   "$terminal_record"
 test -f "$terminal_state/store-successor.json"
@@ -1827,6 +2068,84 @@ fi
 printf '%s\t%s\n' terminal-wrong-successor "$terminal_wrong_status" \
   >> "$case_statuses"
 test "$terminal_wrong_status" -eq 1
+arbitrary_terminal_state={shlex.quote(str(mapped_storage_parent / "synthetic-task" / "arbitrary-terminal"))}
+arbitrary_terminal_record="$receipts/storage-retirement/coherent-arbitrary-terminal.json"
+/usr/bin/cp -a "$state" "$arbitrary_terminal_state"
+/usr/bin/python3 - "$retirement" "$arbitrary_terminal_record" \
+  "$arbitrary_terminal_state" <<'PY_COHERENT_ARBITRARY_TERMINAL'
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+source, destination, state = map(Path, sys.argv[1:])
+record = json.loads(source.read_text(encoding="utf-8"))
+record.update(
+    {{
+        "root": str(state / "root"),
+        "runroot": str(state / "runroot"),
+        "state": str(state),
+        "store": "arbitrary-terminal",
+    }}
+)
+record_bytes = (json.dumps(record, indent=2, sort_keys=True) + "\\n").encode()
+destination.write_bytes(record_bytes)
+os.chmod(destination, 0o400)
+marker = state / "store-retired.json"
+os.chmod(marker, 0o600)
+marker.write_text(
+    json.dumps(
+        {{
+            "outcome": "retired",
+            "record": str(destination),
+            "record_sha256": hashlib.sha256(record_bytes).hexdigest(),
+            "schema": "io.nisavid.codiquary.podman-store-retirement-marker/v1",
+        }},
+        indent=2,
+        sort_keys=True,
+    )
+    + "\\n",
+    encoding="utf-8",
+)
+os.chmod(marker, 0o400)
+PY_COHERENT_ARBITRARY_TERMINAL
+cq_expect_status 1 coherent-arbitrary-terminal \
+  cq_storage_retirement_status "$arbitrary_terminal_record" "$owner" -
+/usr/bin/python3 - "$work/coherent-arbitrary-terminal-snapshot.json" \
+  "$arbitrary_terminal_state" "$arbitrary_terminal_record" \
+  "$case_statuses" <<'PY_COHERENT_ARBITRARY_TERMINAL_SNAPSHOT'
+import json
+from pathlib import Path
+import sys
+
+output, state, record, journal = sys.argv[1:]
+state_path = Path(state)
+paths = [state_path, *state_path.rglob("*")]
+Path(output).write_text(
+    json.dumps(
+        {{
+            "actual_subprocess": {{"status": 1, "stderr": "", "stdout": ""}},
+            "boundary": {{"retirement_record": record}},
+            "completion": {{"terminal_authenticated": False}},
+            "effects": {{"adapter_calls": 0}},
+            "intended_gate": "closed-executor-terminal-role",
+            "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
+            "pre_cleanup_allocated_bytes": sum(
+                path.lstat().st_blocks * 512 for path in paths if path.exists()
+            ),
+            "readiness": {{"coherent_arbitrary_state": True}},
+        }},
+        indent=2,
+        sort_keys=True,
+    )
+    + "\\n",
+    encoding="utf-8",
+)
+PY_COHERENT_ARBITRARY_TERMINAL_SNAPSHOT
+/usr/bin/chmod -R u+rwX "$arbitrary_terminal_state"
+/usr/bin/rm -rf -- "$arbitrary_terminal_state"
+test ! -e "$arbitrary_terminal_state"
 cq_storage_retirement_status "$retirement" "$owner" -
 printf '%s\t%s\n' terminal-authentication 0 >> "$case_statuses"
 """
@@ -1851,7 +2170,9 @@ common_snapshot_names = [
     "retirement-record-mode-failure",
     "final-retirement-marker-write-failure",
     "final-retirement-marker-mode-failure",
+    "final-blocker-removal-failure",
     "successor-final-validation-failure",
+    "coherent-arbitrary-terminal",
 ]
 common_snapshot_keys = {
     "actual_subprocess",
@@ -1893,12 +2214,21 @@ disposed_common_roots = [
         mapped_storage_parent / name
         for name in common_snapshot_names[1:-1]
     ),
+    mapped_storage_parent / "final-blocker-removal-failure",
     mapped_storage_parent / "successor-final-validation-failure",
 ]
 if any(path.exists() for path in disposed_common_roots):
     fail("common lifecycle case disposal is incomplete")
 
 calls = [json.loads(line) for line in calls_path.read_text().splitlines()]
+
+correspondence_case_markers = (
+    "malformed-root-relative",
+    "unsafe-receipt-root",
+    "retirement-record-write-failure",
+    "final-blocker-removal-failure",
+    "terminal-authentication",
+)
 
 
 def run_mutation_control(
@@ -1943,6 +2273,11 @@ def run_mutation_control(
         control_source = control_source.replace(
             extra_target, extra_replacement, 1
         )
+    if any(
+        control_source.count(marker) != harness_source.count(marker)
+        for marker in correspondence_case_markers
+    ):
+        fail(f"mutation control changed a correspondence case label: {label}")
     control_source = control_source.replace(str(work), str(control))
     control_harness = control / "controller-harness.bash"
     write_executable(control_harness, control_source)
@@ -1960,7 +2295,12 @@ def run_mutation_control(
             f"mutation control did not reach its decisive assertion: {label} "
             f"status={observed.returncode} expected={expected_status}"
         )
-    receipt: dict[str, object] = {"label": label, "status": observed.returncode}
+    receipt: dict[str, object] = {
+        "case_labels_preserved": True,
+        "guide_sha256": digest(guide_path),
+        "label": label,
+        "status": observed.returncode,
+    }
     if label == "early-retirement-blocker-removed":
         allocated_paths = [control, *control.rglob("*")]
         receipt["causal_receipt"] = {
@@ -2060,7 +2400,8 @@ mutation_controls = [
             (
                 '  if test "$predecessor_retirement" != -; then\n'
                 '    cq_storage_retirement_record_status \\\n'
-                '      "$predecessor_retirement" "$owner" "$state" committed || return 1\n'
+                '      "$predecessor_retirement" "$owner" "$state" committed absent - \\\n'
+                '      || return 1\n'
                 '  fi',
                 ':',
             ),
@@ -2088,6 +2429,49 @@ mutation_controls = [
         101,
     ),
     run_mutation_control(
+        "completed-retirement-blocker-check-removed",
+        'if blocker_status == "absent":\n'
+        '    if blocker.exists():\n'
+        '        raise SystemExit("storage retirement blocker remains")\n'
+        'else:',
+        'if blocker_status == "absent":\n'
+        '    pass\n'
+        'else:',
+        1,
+    ),
+    run_mutation_control(
+        "complete-evidence-preflight-removed",
+        '  [[ "$evidence" = /* && "$evidence" != *$\'\\n\'* \\\n'
+        '      && "$evidence_sha256" =~ ^[0-9a-f]{64}$ ]] || return 125',
+        '  :',
+        104,
+    ),
+    run_mutation_control(
+        "terminal-role-closure-removed",
+        '    or (terminal and expected_terminal_store not in closed_stores)\n'
+        '    or (terminal and store != expected_terminal_store)\n',
+        '',
+        1,
+    ),
+    run_mutation_control(
+        "validated-completion-order-misordered",
+        '  cq_storage_retirement_pre_removal_status \\\n'
+        '    "$retirement_record" "$owner" "$state" "$store" "$initial_stop_record" \\\n'
+        '    || return 125\n'
+        '  if test "${SYNTHETIC_FINAL_BLOCKER_REMOVAL_FAILURE:-0}" = 1; then\n'
+        '    return 125\n'
+        '  fi\n'
+        '  /usr/bin/rm -- "$state/store-retirement-reconciliation.json" || return 125',
+        '  if test "${SYNTHETIC_FINAL_BLOCKER_REMOVAL_FAILURE:-0}" = 1; then\n'
+        '    return 125\n'
+        '  fi\n'
+        '  /usr/bin/rm -- "$state/store-retirement-reconciliation.json" || return 125\n'
+        '  cq_storage_retirement_pre_removal_status \\\n'
+        '    "$retirement_record" "$owner" "$state" "$store" "$initial_stop_record" \\\n'
+        '    || return 125',
+        125,
+    ),
+    run_mutation_control(
         "early-retirement-blocker-removed",
         '  "$record_write_status" >> "$case_statuses"\n'
         'if test -f ',
@@ -2097,8 +2481,138 @@ mutation_controls = [
         102,
     ),
 ]
-if len(calls) != 46:
-    fail(f"expected forty-six version/action adapter calls, observed {len(calls)}")
+
+observed_case_statuses = {
+    name: int(value)
+    for name, value in (
+        line.split("\t", 1)
+        for line in (work / "case-statuses.tsv").read_text(encoding="utf-8").splitlines()
+    )
+}
+controls_by_label = {
+    str(control["label"]): control for control in mutation_controls
+}
+
+
+def observed_statuses(*labels: str) -> dict[str, int]:
+    return {label: observed_case_statuses[label] for label in labels}
+
+
+retirement_contract_correspondence = [
+    {
+        "causal_control": controls_by_label["complete-evidence-preflight-removed"],
+        "controller_predicate_or_transition": (
+            "cq_retire_podman_state complete absolute, newline-free, "
+            "64-lowercase-hex evidence predicate before every writer"
+        ),
+        "lifecycle_cases": [
+            "malformed-root-relative",
+            "malformed-root-newline",
+            "malformed-root-digest",
+            "malformed-runroot-relative",
+            "malformed-runroot-newline",
+            "malformed-runroot-digest",
+            "malformed-receipts-newline",
+        ],
+        "observed_outcomes": observed_statuses(
+            "malformed-root-relative",
+            "malformed-root-relative-ready",
+            "malformed-root-newline",
+            "malformed-root-newline-ready",
+            "malformed-root-digest",
+            "malformed-root-digest-ready",
+            "malformed-runroot-relative",
+            "malformed-runroot-relative-ready",
+            "malformed-runroot-newline",
+            "malformed-runroot-newline-ready",
+            "malformed-runroot-digest",
+            "malformed-runroot-digest-ready",
+            "malformed-receipts-newline",
+            "malformed-receipts-newline-ready",
+        ),
+        "row_id": "ready-preflight",
+    },
+    {
+        "causal_control": controls_by_label["unsafe-destination-missing-stop"],
+        "controller_predicate_or_transition": (
+            "cq_record_podman_reconciliation_stop marker-first publication "
+            "and cq_validate_podman_retirement_blocker authentication"
+        ),
+        "lifecycle_cases": ["unsafe-receipt-root", "unsafe-receipt-runroot"],
+        "observed_outcomes": observed_statuses(
+            "unsafe-receipt-root",
+            "unsafe-receipt-root-blocker-authentication",
+            "unsafe-receipt-root-validation",
+            "unsafe-receipt-root-controller",
+            "unsafe-receipt-root-successor",
+            "unsafe-receipt-runroot",
+            "unsafe-receipt-runroot-blocker-authentication",
+            "unsafe-receipt-runroot-validation",
+            "unsafe-receipt-runroot-controller",
+            "unsafe-receipt-runroot-successor",
+        ),
+        "row_id": "blocker-publication",
+    },
+    {
+        "causal_control": controls_by_label["early-retirement-blocker-removed"],
+        "controller_predicate_or_transition": (
+            "cq_validate_podman_state_record retiring guard, public ready "
+            "controller rejection, and private fixed reset admission"
+        ),
+        "lifecycle_cases": ["retirement-record-write-failure"],
+        "observed_outcomes": observed_statuses(
+            "retirement-record-write-failure",
+            "retirement-record-write-failure-validation",
+            "retirement-record-write-failure-controller",
+            "retirement-record-write-failure-retirement",
+            "retirement-record-write-failure-allocation",
+        ),
+        "row_id": "retiring",
+    },
+    {
+        "causal_control": controls_by_label[
+            "completed-retirement-blocker-check-removed"
+        ],
+        "controller_predicate_or_transition": (
+            "authorizing cq_storage_retirement_record_status requires "
+            "state-local blocker absence"
+        ),
+        "lifecycle_cases": ["final-blocker-removal-failure"],
+        "observed_outcomes": observed_statuses(
+            "final-blocker-removal-failure",
+            "final-blocker-removal-failure-validation",
+            "final-blocker-removal-failure-ready-validation",
+            "final-blocker-removal-failure-controller",
+            "final-blocker-removal-failure-retirement",
+            "final-blocker-removal-failure-allocation",
+        ),
+        "row_id": "failure-while-retiring",
+    },
+    {
+        "causal_control": controls_by_label[
+            "validated-completion-order-misordered"
+        ],
+        "controller_predicate_or_transition": (
+            "private pre-removal consistency, blocker removal, authorizing "
+            "post-removal validation, and exact executor terminal closure"
+        ),
+        "lifecycle_cases": [
+            "acquisition-is-not-executor-closure",
+            "construction-is-not-executor-closure",
+            "coherent-arbitrary-terminal",
+            "terminal-authentication",
+        ],
+        "observed_outcomes": observed_statuses(
+            "acquisition-is-not-executor-closure",
+            "construction-is-not-executor-closure",
+            "coherent-arbitrary-terminal",
+            "terminal-authentication",
+        ),
+        "row_id": "validated-completion",
+    },
+]
+if len(calls) != 48:
+    fail(f"expected forty-eight version/action adapter calls, observed {len(calls)}")
 
 
 def global_argv(call_state: Path) -> list[str]:
@@ -2462,6 +2976,7 @@ result = {
     "guide_sha256": digest(guide_path),
     "process_identity_contract": "separate FIFO and live Bash PID/starttime/UID/exe receipts",
     "received_controller_sha256": received_controller_sha256,
+    "retirement_contract_correspondence": retirement_contract_correspondence,
     "result": "passed",
     "scope": (
         "real controller gates and receipts with inert external executable "

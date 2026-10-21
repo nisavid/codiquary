@@ -602,7 +602,8 @@ PY_STORAGE_OWNERSHIP
   ) || return 1
   if test "$predecessor_retirement" != -; then
     cq_storage_retirement_record_status \
-      "$predecessor_retirement" "$owner" "$state" committed || return 1
+      "$predecessor_retirement" "$owner" "$state" committed absent - \
+      || return 1
   fi
 }
 
@@ -613,10 +614,11 @@ cq_validate_podman_state() {
 }
 
 cq_validate_podman_retirement_blocker() {
-  test "$#" -eq 4 || return 1
-  local state=$1 owner=$2 store=$3 record=$4
+  test "$#" -eq 5 || return 1
+  local state=$1 owner=$2 store=$3 record=$4 reason=$5
   local marker="$state/store-retirement-reconciliation.json"
   /usr/bin/python3 - "$marker" "$record" "$state" "$owner" "$store" \
+    "$reason" \
     <<'PY_STORAGE_RETIREMENT_BLOCKER_STATUS' || return 1
 import hashlib
 import json
@@ -626,7 +628,7 @@ import re
 import stat
 import sys
 
-marker_path, record_path, state, owner, store = sys.argv[1:]
+marker_path, record_path, state, owner, store, reason = sys.argv[1:]
 marker_path = Path(marker_path)
 record_path = Path(record_path)
 for path in (marker_path, record_path):
@@ -661,7 +663,7 @@ if record != {
     "inventory_status": "not-attempted",
     "outcome": "reconciliation-required",
     "owner": owner,
-    "reason": "retirement-in-progress",
+    "reason": reason,
     "reconciliation_required": True,
     "reset_attempted": False,
     "schema": "io.nisavid.codiquary.podman-store-reconciliation-stop/v1",
@@ -878,7 +880,8 @@ if (
     raise SystemExit("storage successor marker is incomplete")
 PY_STORAGE_SUCCESSOR_STATUS
     cq_storage_retirement_record_status \
-      "$predecessor_retirement" "$owner" "$state" committed || return 1
+      "$predecessor_retirement" "$owner" "$state" committed absent - \
+      || return 1
     /usr/bin/python3 - "$ownership_output" "$state" "$owner" "$store" \
       "$(/usr/bin/id -u)" "$predecessor_retirement" \
       "$predecessor_retirement_sha256" <<'PY_STORAGE_OWNERSHIP_STATUS' \
@@ -972,12 +975,16 @@ cq_controller_receipt_status() {
 }
 
 cq_storage_retirement_record_status() {
-  test "$#" -eq 4 || return 1
+  test "$#" -eq 6 || return 1
   local record=$1
   local owner=$2
   local replacement_state=$3
   local transition_status=$4
+  local blocker_status=$5
+  local expected_terminal_store=$6
   [[ "$transition_status" = unconsumed || "$transition_status" = committed ]] \
+    || return 1
+  [[ "$blocker_status" = absent || "$blocker_status" = present ]] \
     || return 1
   [[ "$owner" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] || return 1
   [[ "$record" = /* ]] || return 1
@@ -985,7 +992,8 @@ cq_storage_retirement_record_status() {
   test -f "$record" && test ! -L "$record" || return 1
   test "$(/usr/bin/stat -c '%a' "$record")" = 400 || return 1
   /usr/bin/python3 - "$record" "$owner" "$replacement_state" \
-    "$CQ_PODMAN_STORAGE_PARENT" "$transition_status" \
+    "$CQ_PODMAN_STORAGE_PARENT" "$transition_status" "$blocker_status" \
+    "$expected_terminal_store" \
     <<'PY_STORAGE_RETIREMENT_STATUS'
 import hashlib
 import json
@@ -1000,6 +1008,8 @@ owner = sys.argv[2]
 replacement_state = Path(sys.argv[3])
 storage_parent = Path(sys.argv[4])
 transition_status = sys.argv[5]
+blocker_status = sys.argv[6]
+expected_terminal_store = sys.argv[7]
 record_metadata = record_path.lstat()
 if (
     not stat.S_ISREG(record_metadata.st_mode)
@@ -1025,6 +1035,7 @@ successor = None if terminal else replacement_state.name
 predecessor = None if terminal else {
     "construction": "acquisition", "executor": "construction"
 }.get(successor)
+closed_stores = {"acquisition", "construction", "executor"}
 if (
     record["schema"] != "io.nisavid.codiquary.podman-store-retirement/v1"
     or record["driver"] != "overlay"
@@ -1035,7 +1046,10 @@ if (
     or (not terminal and store != predecessor)
     or (not terminal and state != storage_parent / owner / predecessor)
     or (not terminal and replacement_state != storage_parent / owner / successor)
+    or (not terminal and expected_terminal_store != "-")
     or (terminal and state != storage_parent / owner / store)
+    or (terminal and expected_terminal_store not in closed_stores)
+    or (terminal and store != expected_terminal_store)
     or record["root"] != str(state / "root")
     or record["runroot"] != str(state / "runroot")
     or record["outcome"] != "retired"
@@ -1052,6 +1066,20 @@ if (
     or record["reset_attempted"] is not True
 ):
     raise SystemExit("storage retirement did not authorize replacement")
+blocker = state / "store-retirement-reconciliation.json"
+if blocker_status == "absent":
+    if blocker.exists():
+        raise SystemExit("storage retirement blocker remains")
+else:
+    blocker_metadata = blocker.lstat()
+    if (
+        not stat.S_ISREG(blocker_metadata.st_mode)
+        or blocker.is_symlink()
+        or blocker.resolve(strict=True) != blocker
+        or stat.S_IMODE(blocker_metadata.st_mode) != 0o400
+        or blocker_metadata.st_uid != os.getuid()
+    ):
+        raise SystemExit("storage retirement blocker changed")
 receipt_relative = record["engine_receipt"]
 if (
     not isinstance(receipt_relative, str)
@@ -1128,7 +1156,19 @@ PY_STORAGE_RETIREMENT_STATUS
 
 cq_storage_retirement_status() {
   test "$#" -eq 3 || return 1
-  cq_storage_retirement_record_status "$1" "$2" "$3" unconsumed
+  local expected_terminal_store=-
+  test "$3" != - || expected_terminal_store=executor
+  cq_storage_retirement_record_status \
+    "$1" "$2" "$3" unconsumed absent "$expected_terminal_store"
+}
+
+cq_storage_retirement_pre_removal_status() {
+  test "$#" -eq 5 || return 1
+  cq_validate_podman_retirement_blocker "$3" "$2" "$4" "$5" \
+    retirement-in-progress \
+    || return 1
+  cq_storage_retirement_record_status \
+    "$1" "$2" - unconsumed present "$4"
 }
 
 cq_oci_controller_internal() {
@@ -1158,7 +1198,8 @@ cq_oci_controller_internal() {
         "$state" "$owner" "$store" "$state/store-ownership.json" retiring \
         || return 125
       cq_validate_podman_retirement_blocker \
-        "$state" "$owner" "$store" "$retirement_blocker" || return 125
+        "$state" "$owner" "$store" "$retirement_blocker" \
+        retirement-in-progress || return 125
       ;;
     *) return 125 ;;
   esac
@@ -1650,6 +1691,8 @@ cq_retire_podman_state() {
     && test "$(/usr/bin/stat -c '%u' "$receipt_root")" \
       -eq "$(/usr/bin/id -u)" \
     && test "$(/usr/bin/stat -c '%a' "$receipt_root")" = 700 || return 125
+  [[ "$evidence" = /* && "$evidence" != *$'\n'* \
+      && "$evidence_sha256" =~ ^[0-9a-f]{64}$ ]] || return 125
   local reset_root
   for reset_root in "$state/root" "$state/runroot"; do
     if test "$receipt_root" = "$reset_root" \
@@ -1660,15 +1703,13 @@ cq_retire_podman_state() {
       return 125
     fi
   done
-  [[ "$evidence" = /* && "$evidence_sha256" =~ ^[0-9a-f]{64}$ ]] \
-    || return 125
-
   local initial_stop_record="$receipt_root/$receipt_name-reconciliation.json"
   cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
     "$receipt_root" "$receipt_name" retirement-in-progress \
     "$evidence" "$evidence_sha256" || return 125
   cq_validate_podman_retirement_blocker \
-    "$state" "$owner" "$store" "$initial_stop_record" || return 125
+    "$state" "$owner" "$store" "$initial_stop_record" \
+    retirement-in-progress || return 125
 
   local retirement_root="$receipt_root/storage-retirement"
   for reset_root in "$state/root" "$state/runroot"; do
@@ -2004,9 +2045,12 @@ if (
     raise SystemExit("Podman retirement marker publication failed")
 PY_STORAGE_RETIREMENT_MARKER_STATUS
   test "$outcome" = retired || return 125
-  cq_storage_retirement_status "$retirement_record" "$owner" - || return 125
+  cq_storage_retirement_pre_removal_status \
+    "$retirement_record" "$owner" "$state" "$store" "$initial_stop_record" \
+    || return 125
   /usr/bin/rm -- "$state/store-retirement-reconciliation.json" || return 125
-  cq_storage_retirement_status "$retirement_record" "$owner" - || return 125
+  cq_storage_retirement_record_status \
+    "$retirement_record" "$owner" - unconsumed absent "$store" || return 125
 }
 ```
 
