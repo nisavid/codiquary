@@ -3282,10 +3282,14 @@ result = {
     "received_controller_form": accepted_controllers[received_controller_sha256],
     "scope": (
         "real controller gates and receipts with synthetic external executable "
-        "adapters, some of which inject failures through the channels listed "
-        "in injection_channels; the checker requires each recorded podman "
-        "adapter environment to hold LC_CTYPE=C.UTF-8 and otherwise equal the "
-        "controller's exact environment"
+        "adapters; the controller text also carries the environment-gated "
+        "exact-text patches recorded in adaptations; failures are injected "
+        "through the channels listed in injection_channels, which are those "
+        "patches, adapter triggers, and harness mutation controls; inputs and "
+        "preconditions that a lifecycle case arranges in its own fixture are "
+        "part of the case, not an injection channel; the checker requires each "
+        "recorded podman adapter environment to hold LC_CTYPE=C.UTF-8 and "
+        "otherwise equal the controller's exact environment"
     ),
     "injection_channels": [
         "exact-text controller patches gated by SYNTHETIC_* environment "
@@ -3303,8 +3307,11 @@ result = {
         "retained-mutation remove or rewrite the retained evidence copy",
         "the id adapter, which reports SYNTHETIC_UID (default 1000); the "
         "crun, conmon, and pasta adapters only print a synthetic version",
-        "harness mutation controls, each an exact-text patch of the harness "
-        "listed in mutation_controls",
+        "harness mutation controls, each identified by its label in "
+        "mutation_controls: a control applies one or more exact-text "
+        "replacements to a relocated copy of the harness, and a control run "
+        "without the publication matrix also has that matrix's default "
+        "switched off",
     ],
 }
 (work / "result.json").write_text(
