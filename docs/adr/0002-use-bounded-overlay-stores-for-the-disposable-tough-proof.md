@@ -15,6 +15,11 @@ prerequisites are compatible with native rootless overlay, and
 `fuse-overlayfs` is absent. Successful rootless overlay operation has not been
 observed for this proposal.
 
+An operator direction of 2026-10-05 for this proof's disposable stores asks
+for overlay (native or `fuse-overlayfs`) rather than VFS, with the store root
+and runroot under `/var/tmp` rather than `/home`. This proposal follows that
+direction and is narrower than it: it admits native overlay only.
+
 The proof already binds Podman, crun, conmon, pasta, its empty configuration,
 seccomp profile, phase inputs, namespace observations, controller receipts,
 cleanup, and completion evidence. Storage selection and retirement must join
@@ -106,14 +111,13 @@ records the stop in that parent without writing the rejected child.
 
 This ADR and its source changes grant no runtime, review, publication, proof,
 or cleanup authority. The historical VFS executor and its receipts grant none
-either. The current-executor gate and deterministic assembler fail closed until
-a fresh harmless overlay admission, completion, independent review, and
-publication record are rebound to the proposal's exact source and guide bytes.
+either.
 
 ## Alternatives
 
-- Keep the home-backed VFS store: rejected because it violates the required
-  storage location and is already superseded evidence.
+- Keep the home-backed VFS store: rejected because it departs from the
+  operator direction of 2026-10-05 described in the context, and its record is
+  already superseded evidence.
 - Use `fuse-overlayfs`: rejected because the helper is absent and installing or
   qualifying new equipment is outside this proposal.
 - Let Podman choose its default store: rejected because it can reach unrelated
@@ -145,9 +149,9 @@ and retains the phase command at SHA-256
 Relative to its parent, the Rust error helper changes from full-chain traversal
 to one immediate `source()` step. This source correction performs no Rust
 execution and therefore establishes no emitted diagnostic. The proposal also
-changes the controller, lifecycle guide, trapped lifecycle checker, private
-admission and assembly gates, completion validation, and maintained preparation
-procedure.
+changes the controller, its completion validation, and the maintained
+preparation procedure in the lifecycle guide, and the trapped lifecycle
+checker.
 
 ## Conformance changes
 
@@ -168,25 +172,25 @@ transition-commit boundary or final-transition validation fail at their
 intended assertions. No production engine or helper
 executable survives adaptation.
 
-The trapped complete callers and deterministic assembler reject the supplied
-historical VFS executor before phase or output creation. Their overlay success,
-mutation, duplicate-core, and first-red-oracle cases must run again after the
-fresh admission facts are rebound. The overlay cases authenticate the complete
-retirement record and its engine receipt and retained evidence through the
-assembler and both caller gates. The assembler's three-entry transition
-snapshot is checked against freshly authenticated identities in both closed
-caller schemas. The assembly input schema admits exactly the thirteen declared
-proposal paths. The review input admits exactly its five top-level fields,
-closed construction record, closed file identities, and complete produced path
-set. Python parsing, shell syntax, exact private
-and public block mirroring, and the fixed Rust and phase-command hashes remain
-source hand-back checks.
+The lifecycle checker's output includes a retirement correspondence list. It
+is a hand-kept map from each retirement step to the lifecycle cases and
+mutation controls that exercise it. No check reads or compares the retirement
+table, the guide's prose, or the order of the list's rows. The protocol's order
+is exercised by cases and controls instead:
 
-The source correspondence check binds every row of the retirement table and
-its ordering to the maintained controller and the lifecycle cases. Removing a
-load-bearing row or moving blocker publication after a protected operation must
-fail that existing check. Publication-failure cases preserve the blocker; the
-causal removal case removes it before the first protected operation.
+- Each early blocker-publication failure runs under a fresh receipt root and
+  must leave the adapter call count unchanged, with no retirement directory and
+  no evidence copy. A mutation control that moves blocker publication after the
+  evidence copy expects its own failure status.
+- Direct calls to the private reset entry must be rejected with status 125 and
+  no added adapter call for a non-reset action, an unsafe blocker path, a
+  retired state, a fabricated blocker, a blocker with the wrong reason, and the
+  state an early publication failure leaves. A removal control for each of the
+  entry's four admission predicates expects its own failure status.
+- A causal control removes the blocker before the first protected operation.
+
+The checker states these assertions in its source. It has not been run
+against this proposal.
 
 ## Threat-model impact
 
