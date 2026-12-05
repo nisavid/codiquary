@@ -31,8 +31,9 @@ name and three sequential store names: `acquisition`, `construction`, and
 `executor`. Their state directories are exactly
 `/var/tmp/codiquary-exact-target-tough/<owner>/<store>`, with `root` and
 `runroot` beneath that directory. The controller passes the driver, root,
-runroot, runtime, conmon, network helper, event backend, and closed empty
-configuration on every engine call.
+runroot, runtime, conmon, event backend, and closed empty configuration on
+every engine call, and each controller call verifies the pinned network
+helper's digest.
 
 The fixed storage parent is a canonical nonsymlink directory owned by the
 invoking rootless UID with mode 0700. An existing owner directory must meet the
@@ -139,7 +140,7 @@ gate to run again.
 The early blocker and derived `retiring` guard state are part of the current
 retirement protocol. Historical records without this ordering are not rewritten
 or treated as evidence that the blocker protected a retirement. Current source
-correspondence, conformance, and later runtime admission must establish the
+review, conformance, and later runtime admission must establish the
 protocol before dependent use.
 
 This correction retains the public Rust proof test at SHA-256
@@ -167,8 +168,9 @@ authentication, and final transition validation, its cases assert that each
 retains an unready successor that rejects validation, controller use,
 retirement, and later allocation without an adapter action. The mutation
 controls for wrong status, incorrect attempt, missing stop or successor
-markers, a removed first-traversal guard, and removal of the transition-commit
-boundary or final-transition validation each expect their own failure status.
+markers, a removed first-traversal guard, removal of the transition-commit
+boundary, and publication ahead of final-transition validation each expect
+their own failure status.
 The checker fails if a production engine or helper path survives adaptation.
 
 The lifecycle checker's output includes a retirement correspondence list. It
