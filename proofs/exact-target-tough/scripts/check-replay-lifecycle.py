@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Check the replay controller lifecycle with inert external adapters."""
+"""Check the replay controller lifecycle with synthetic external adapters.
+
+Some adapters inject failures; the result lists each injection channel.
+"""
 
 from __future__ import annotations
 
@@ -55,7 +58,7 @@ def run_owned(command: list[str], work: Path) -> subprocess.CompletedProcess[byt
         stdout, stderr = process.communicate()
         (work / "timeout.stdout").write_bytes(stdout)
         (work / "timeout.stderr").write_bytes(stderr)
-        fail("owned inert controller harness timed out and was reaped")
+        fail("owned synthetic controller harness timed out and was reaped")
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
@@ -98,24 +101,18 @@ if start < 0 or end < 0:
     fail("controller code block is absent or malformed")
 controller = guide[start:end]
 received_controller_sha256 = hashlib.sha256(controller.encode()).hexdigest()
+# Exactly two controller forms are admitted. The second differs from the first
+# only by its missing PODMAN_NO_PAUSE_PROCESS=1 line, so a guide carrying it
+# reaches the behavioral no-pause environment assertion below instead of
+# stopping here.
 accepted_controllers = {
-    "b586e165951da030b55e4dba62819bc916f8b5b057b253908ecc83f57e45ebae",
-    "f5fbd74532eac54c3d304ba94cbd95ba01abed5e84dcb4b5b000fdb601462af5",
-    "c90a7657858f7d6aa67894a496299bae4c00fbbb2e103e973872eee1d60757c1",
-    "fd9eb68f0bdd56abe2d5f58d28be4d40edc05c1a443fb3068cccd79924de3bd1",
-    "790c99455ce645c11eb6806b015b250f5af91253f1baf43e56eb26b2b0bdd61d",
-    "0c0b730c75d8b0036f17c7ce305299bba054fd1da7dc49e00b8d921d2ed9b28b",
-    "b8ff4d268f9114ac612f34a2f224efd1f2ac12aa940661fd39122f923515b728",
-    "b72b3a7284eec2d14326af4c5d917907cf62ea0144c7fb972a47855ea1679d52",
-    "17408de34b010f16aed499b29d97f368ae95a4b38737bd51e48c0e4168d7c968",
-    "789a93a563a99baaf32148094707a756495a035a7b648d0d45530c2f3d67007b",
-    "3eb8928d0e4da3cd2749f0f3833c06912c563f98a403aacc5ec0bec983422634",
-    "39383e5e42573c6cbbe839573f987e66da43ced8ff1edce61882b7315c6bd29f",
-    "c2b1164a7a8e1b64fa09da72dccc7c7786d84e341266d2f18a893e2071646692",
-    "2e9db85da8262f3a3a223dca714bf8a3f89288ca6a66a30d3f289e621afae631",
-    "91d9530952fe5f091e8fa3db51a8c76aba159c92639aa1934fff4328a5e69991",
-    "79765a3576a3fe711f4109b2f72ea4bb86fe63e58660e4c016f859d4a2189364",
-    "68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f",
+    "68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f": (
+        "reviewed final controller block"
+    ),
+    "5756862adb925705792fb37e1ccd2667e5c46921cd0022bcadf6af8b3645a010": (
+        "reviewed final controller block with its PODMAN_NO_PAUSE_PROCESS=1 "
+        "line removed"
+    ),
 }
 if received_controller_sha256 not in accepted_controllers:
     fail("controller bytes differ from the reviewed final or no-pause-removed form")
@@ -803,6 +800,15 @@ cq_assert_retirement_publication_failure() {{
   publication_state="$publication_root/acquisition"
   publication_successor="$publication_root/construction"
   cq_prepare_podman_state "$publication_state" "$publication_owner" acquisition -
+  case "$publication_label" in
+    early-*)
+      publication_receipts="$work/publication-receipts/$publication_label"
+      mkdir -p "$publication_receipts"
+      chmod 700 "$publication_receipts"
+      test ! -e "$publication_receipts/storage-retirement" || exit 105
+      ;;
+    *) publication_receipts="$receipts" ;;
+  esac
   if test -f {shlex.quote(str(calls_path))}; then
     publication_calls_before=$(/usr/bin/wc -l < {shlex.quote(str(calls_path))})
   else
@@ -814,49 +820,49 @@ cq_assert_retirement_publication_failure() {{
   case "$publication_label" in
     early-state-marker-write-failure)
       SYNTHETIC_EARLY_STATE_MARKER_WRITE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     early-state-marker-mode-failure)
       SYNTHETIC_EARLY_STATE_MARKER_MODE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     early-reconciliation-record-write-failure)
       SYNTHETIC_EARLY_RECONCILIATION_RECORD_WRITE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     early-reconciliation-record-mode-failure)
       SYNTHETIC_EARLY_RECONCILIATION_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     early-malformed-blocker-evidence)
       SYNTHETIC_MALFORMED_EARLY_BLOCKER_EVIDENCE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     retirement-record-mode-failure)
       SYNTHETIC_RETIREMENT_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     final-retirement-marker-write-failure)
       SYNTHETIC_FINAL_RETIREMENT_MARKER_WRITE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
     final-retirement-marker-mode-failure)
       SYNTHETIC_FINAL_RETIREMENT_MARKER_MODE_FAILURE=1 cq_retire_podman_state \
-        "$publication_state" "$publication_owner" acquisition "$receipts" \
+        "$publication_state" "$publication_owner" acquisition "$publication_receipts" \
         "$publication_label" "$evidence" "$evidence_sha256" \
         && publication_status=0 || publication_status=$?
       ;;
@@ -873,13 +879,13 @@ cq_assert_retirement_publication_failure() {{
     cq_validate_podman_state "$publication_state" "$publication_owner" acquisition
   cq_expect_status 125 "$publication_label-controller" \
     cq_oci_controller "$publication_state" "$publication_owner" acquisition \
-      "$receipts" "$publication_label-blocked" image exists synthetic
+      "$publication_receipts" "$publication_label-blocked" image exists synthetic
   cq_expect_status 125 "$publication_label-retirement" \
     cq_retire_podman_state "$publication_state" "$publication_owner" acquisition \
-      "$receipts" "$publication_label-repeat" "$evidence" "$evidence_sha256"
-  publication_record="$receipts/storage-retirement/$publication_label.json"
+      "$publication_receipts" "$publication_label-repeat" "$evidence" "$evidence_sha256"
+  publication_record="$publication_receipts/storage-retirement/$publication_label.json"
   test -e "$publication_record" \
-    || publication_record="$receipts/$publication_label-reconciliation.json"
+    || publication_record="$publication_receipts/$publication_label-reconciliation.json"
   cq_expect_status 1 "$publication_label-allocation" \
     cq_prepare_podman_state "$publication_successor" "$publication_owner" \
       construction "$publication_record"
@@ -892,6 +898,17 @@ cq_assert_retirement_publication_failure() {{
   test -e "$publication_state/store-retirement-reconciliation.json" || exit 102
   test "$publication_calls_after" -eq "$publication_calls_at_failure" || exit 102
   test ! -e "$publication_successor" || exit 102
+  case "$publication_label" in
+    early-*)
+      # The blocker could not be established, so retirement must have returned
+      # before any adapter call, retirement directory, or retained evidence copy.
+      test "$publication_calls_at_failure" -eq "$publication_calls_before" \
+        || exit 105
+      test ! -e "$publication_receipts/storage-retirement/$publication_label-evidence" \
+        || exit 105
+      test ! -e "$publication_receipts/storage-retirement" || exit 105
+      ;;
+  esac
   /usr/bin/python3 - "$work/$publication_label-snapshot.json" \
     "$publication_state" "$publication_successor" "$publication_status" \
     "$publication_calls_before" "$publication_calls_at_failure" \
@@ -962,6 +979,137 @@ cq_assert_retirement_publication_failure \
 cq_assert_retirement_publication_failure \
   final-retirement-marker-mode-failure final-retirement-marker-mode
 fi
+
+# Private reset admission. Each case calls the private entry directly and must
+# be rejected with status 125 and no added adapter call. Each exit status names
+# the case, so a removal control shows which admission predicate it reached.
+cq_count_adapter_calls() {{
+  if test -f {shlex.quote(str(calls_path))}; then
+    /usr/bin/wc -l < {shlex.quote(str(calls_path))}
+  else
+    echo 0
+  fi
+}}
+cq_expect_private_admission_rejected() {{
+  test "$#" -ge 3
+  private_exit=$1
+  private_label=$2
+  shift 2
+  private_calls_before=$(cq_count_adapter_calls)
+  if "$@" >"$work/$private_label.stdout" 2>"$work/$private_label.stderr"; then
+    private_status=0
+  else
+    private_status=$?
+  fi
+  printf '%s\t%s\n' "$private_label" "$private_status" >> "$case_statuses"
+  private_calls_after=$(cq_count_adapter_calls)
+  test "$private_status" -eq 125 || exit "$private_exit"
+  test "$private_calls_after" -eq "$private_calls_before" \
+    || exit "$private_exit"
+}}
+private_parent={shlex.quote(str(mapped_storage_parent))}
+cq_prepare_retiring_store() {{
+  test "$#" -eq 3
+  retiring_owner=$1
+  retiring_root=$2
+  retiring_reason=$3
+  retiring_state="$private_parent/$retiring_owner/acquisition"
+  cq_prepare_podman_state "$retiring_state" "$retiring_owner" acquisition -
+  cq_record_podman_reconciliation_stop "$retiring_state" "$retiring_owner" \
+    acquisition "$retiring_root" "$retiring_owner" "$retiring_reason" \
+    "$evidence" "$evidence_sha256"
+  retiring_blocker="$retiring_root/$retiring_owner-reconciliation.json"
+  cq_validate_podman_retirement_blocker "$retiring_state" "$retiring_owner" \
+    acquisition "$retiring_blocker" "$retiring_reason"
+}}
+private_admission_root="$work/private-admission-receipts"
+mkdir "$private_admission_root"
+chmod 700 "$private_admission_root"
+
+# A non-reset action: through the six-argument wrapper, and through the
+# retirement-reset admission that the wrapper calls.
+cq_prepare_retiring_store private-admission-action \
+  "$private_admission_root" retirement-in-progress
+cq_expect_private_admission_rejected 111 private-admission-wrapper-action \
+  cq_retirement_reset_controller "$retiring_state" private-admission-action \
+    acquisition "$receipts" private-admission-wrapper-action-reset \
+    "$retiring_blocker" image exists synthetic
+cq_expect_private_admission_rejected 112 private-admission-internal-action \
+  cq_oci_controller_internal retirement-reset "$retiring_blocker" \
+    "$retiring_state" private-admission-action acquisition "$receipts" \
+    private-admission-internal-action-reset image exists synthetic
+
+# An authenticated blocker whose path contains a newline.
+private_newline_root="$work/private-admission-newline"$'\\n'"receipts"
+mkdir "$private_newline_root"
+chmod 700 "$private_newline_root"
+cq_prepare_retiring_store private-admission-newline \
+  "$private_newline_root" retirement-in-progress
+cq_expect_private_admission_rejected 113 private-admission-newline-blocker \
+  cq_retirement_reset_controller "$retiring_state" private-admission-newline \
+    acquisition "$receipts" private-admission-newline-reset "$retiring_blocker"
+
+# An authenticated blocker beside a retired marker, so only the retiring
+# state-record guard rejects it.
+cq_prepare_retiring_store private-admission-retired \
+  "$private_admission_root" retirement-in-progress
+: > "$retiring_state/store-retired.json"
+cq_expect_private_admission_rejected 114 private-admission-retired-state \
+  cq_retirement_reset_controller "$retiring_state" private-admission-retired \
+    acquisition "$receipts" private-admission-retired-reset "$retiring_blocker"
+
+# A ready store with a fabricated blocker: another store's authentic record.
+fabricated_owner=private-admission-fabricated
+fabricated_state="$private_parent/$fabricated_owner/acquisition"
+cq_prepare_podman_state "$fabricated_state" "$fabricated_owner" acquisition -
+fabricated_blocker="$private_admission_root/$fabricated_owner-reconciliation.json"
+/usr/bin/cp -- \
+  "$private_admission_root/private-admission-action-reconciliation.json" \
+  "$fabricated_blocker"
+chmod 400 "$fabricated_blocker"
+cq_expect_private_admission_rejected 115 private-admission-fabricated-blocker \
+  cq_retirement_reset_controller "$fabricated_state" "$fabricated_owner" \
+    acquisition "$receipts" private-admission-fabricated-reset \
+    "$fabricated_blocker"
+
+# An authenticated blocker with a reason other than retirement-in-progress.
+cq_prepare_retiring_store private-admission-reason \
+  "$private_admission_root" receipt-destination-inside-reset-target
+cq_expect_private_admission_rejected 116 private-admission-wrong-reason \
+  cq_retirement_reset_controller "$retiring_state" private-admission-reason \
+    acquisition "$receipts" private-admission-reason-reset "$retiring_blocker"
+
+# The state left by an early publication failure: the marker is complete, but
+# the reconciliation record never reached mode 0400.
+early_owner=private-admission-early
+early_state="$private_parent/$early_owner/acquisition"
+cq_prepare_podman_state "$early_state" "$early_owner" acquisition -
+if SYNTHETIC_EARLY_RECONCILIATION_RECORD_MODE_FAILURE=1 cq_retire_podman_state \
+    "$early_state" "$early_owner" acquisition "$private_admission_root" \
+    "$early_owner" "$evidence" "$evidence_sha256" \
+    >"$work/private-admission-early-publication-setup.stdout" \
+    2>"$work/private-admission-early-publication-setup.stderr"; then
+  early_setup_status=0
+else
+  early_setup_status=$?
+fi
+printf '%s\t%s\n' private-admission-early-publication-setup \
+  "$early_setup_status" >> "$case_statuses"
+early_blocker="$private_admission_root/$early_owner-reconciliation.json"
+test "$early_setup_status" -eq 125 || exit 117
+test -f "$early_state/store-retirement-reconciliation.json" || exit 117
+test -f "$early_blocker" || exit 117
+cq_expect_private_admission_rejected 117 private-admission-early-publication \
+  cq_retirement_reset_controller "$early_state" "$early_owner" \
+    acquisition "$receipts" private-admission-early-reset "$early_blocker"
+
+for private_owner in private-admission-action private-admission-newline \
+    private-admission-retired private-admission-fabricated \
+    private-admission-reason private-admission-early; do
+  /usr/bin/chmod -R u+rwX "$private_parent/$private_owner"
+  /usr/bin/rm -rf -- "$private_parent/$private_owner"
+  test ! -e "$private_parent/$private_owner"
+done
 
 final_removal_owner=final-blocker-removal-failure
 final_removal_root={shlex.quote(str(mapped_storage_parent / "final-blocker-removal-failure"))}
@@ -2110,31 +2258,59 @@ marker.write_text(
 )
 os.chmod(marker, 0o400)
 PY_COHERENT_ARBITRARY_TERMINAL
-cq_expect_status 1 coherent-arbitrary-terminal \
-  cq_storage_retirement_status "$arbitrary_terminal_record" "$owner" -
+arbitrary_terminal_calls_before=$(cq_count_adapter_calls)
+arbitrary_terminal_stdout="$work/coherent-arbitrary-terminal.stdout"
+arbitrary_terminal_stderr="$work/coherent-arbitrary-terminal.stderr"
+if cq_storage_retirement_status "$arbitrary_terminal_record" "$owner" - \
+    >"$arbitrary_terminal_stdout" 2>"$arbitrary_terminal_stderr"; then
+  arbitrary_terminal_status=0
+else
+  arbitrary_terminal_status=$?
+fi
+printf '%s\t%s\n' coherent-arbitrary-terminal "$arbitrary_terminal_status" \
+  >> "$case_statuses"
+arbitrary_terminal_calls_after=$(cq_count_adapter_calls)
+test "$arbitrary_terminal_status" -eq 1
+test "$arbitrary_terminal_calls_after" -eq "$arbitrary_terminal_calls_before"
 /usr/bin/python3 - "$work/coherent-arbitrary-terminal-snapshot.json" \
   "$arbitrary_terminal_state" "$arbitrary_terminal_record" \
-  "$case_statuses" <<'PY_COHERENT_ARBITRARY_TERMINAL_SNAPSHOT'
+  "$case_statuses" "$arbitrary_terminal_status" \
+  "$arbitrary_terminal_stdout" "$arbitrary_terminal_stderr" \
+  "$arbitrary_terminal_calls_before" "$arbitrary_terminal_calls_after" \
+  <<'PY_COHERENT_ARBITRARY_TERMINAL_SNAPSHOT'
 import json
 from pathlib import Path
 import sys
 
-output, state, record, journal = sys.argv[1:]
+(
+    output, state, record, journal, status, stdout, stderr, calls_before,
+    calls_after,
+) = sys.argv[1:]
 state_path = Path(state)
 paths = [state_path, *state_path.rglob("*")]
 Path(output).write_text(
     json.dumps(
         {{
-            "actual_subprocess": {{"status": 1, "stderr": "", "stdout": ""}},
+            "actual_subprocess": {{
+                "status": int(status),
+                "stderr": Path(stderr).read_text(encoding="utf-8"),
+                "stdout": Path(stdout).read_text(encoding="utf-8"),
+            }},
             "boundary": {{"retirement_record": record}},
-            "completion": {{"terminal_authenticated": False}},
-            "effects": {{"adapter_calls": 0}},
+            "completion": {{"terminal_authenticated": int(status) == 0}},
+            "effects": {{
+                "adapter_calls_after": int(calls_after),
+                "adapter_calls_before": int(calls_before),
+            }},
             "intended_gate": "closed-executor-terminal-role",
             "intended_journal": Path(journal).read_text(encoding="utf-8").splitlines(),
             "pre_cleanup_allocated_bytes": sum(
                 path.lstat().st_blocks * 512 for path in paths if path.exists()
             ),
-            "readiness": {{"coherent_arbitrary_state": True}},
+            "readiness": {{
+                "retired_marker": (state_path / "store-retired.json").exists(),
+                "retirement_record": Path(record).exists(),
+            }},
         }},
         indent=2,
         sort_keys=True,
@@ -2237,6 +2413,7 @@ def run_mutation_control(
     replacement: str,
     expected_status: int,
     additional: tuple[tuple[str, str], ...] = (),
+    run_publication_matrix: bool = False,
 ) -> dict[str, int | str]:
     if harness_source.count(target) != 1:
         fail(f"mutation control target changed: {label}")
@@ -2261,7 +2438,7 @@ def run_mutation_control(
         control_source = control_source.replace(
             original_digest, adapted_digest, 1
         )
-    if label != "early-retirement-blocker-removed":
+    if not run_publication_matrix:
         control_source = control_source.replace(
             "${CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-1}",
             "${CQ_RUN_RETIREMENT_PUBLICATION_MATRIX:-0}",
@@ -2479,6 +2656,63 @@ mutation_controls = [
         'rm "$record_write_state/store-retirement-reconciliation.json"\n'
         'if test -f ',
         102,
+        run_publication_matrix=True,
+    ),
+    run_mutation_control(
+        "retirement-blocker-publication-after-evidence-copy",
+        '  cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
+        '    "$receipt_root" "$receipt_name" retirement-in-progress \\\n'
+        '    "$evidence" "$evidence_sha256" || return 125\n'
+        '  cq_validate_podman_retirement_blocker \\\n'
+        '    "$state" "$owner" "$store" "$initial_stop_record" \\\n'
+        '    retirement-in-progress || return 125\n',
+        '',
+        105,
+        (
+            (
+                '  local controller_status\n'
+                '  CQ_CONTROLLER_CURRENT_STAGE=preflight\n',
+                '  cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
+                '    "$receipt_root" "$receipt_name" retirement-in-progress \\\n'
+                '    "$evidence" "$evidence_sha256" || return 125\n'
+                '  cq_validate_podman_retirement_blocker \\\n'
+                '    "$state" "$owner" "$store" "$initial_stop_record" \\\n'
+                '    retirement-in-progress || return 125\n'
+                '  local controller_status\n'
+                '  CQ_CONTROLLER_CURRENT_STAGE=preflight\n',
+            ),
+        ),
+        run_publication_matrix=True,
+    ),
+    run_mutation_control(
+        "private-reset-action-admission-removed",
+        '      test "$#" -eq 3 && test "$1" = system \\\n'
+        '        && test "$2" = reset && test "$3" = --force || return 125\n',
+        '      :\n',
+        112,
+    ),
+    run_mutation_control(
+        "private-reset-blocker-path-admission-removed",
+        '      [[ "$retirement_blocker" = /* \\\n'
+        '        && "$retirement_blocker" != *$\'\\n\'* ]] || return 125\n',
+        '      :\n',
+        113,
+    ),
+    run_mutation_control(
+        "private-reset-retiring-state-admission-removed",
+        '      cq_validate_podman_state_record \\\n'
+        '        "$state" "$owner" "$store" "$state/store-ownership.json" retiring \\\n'
+        '        || return 125\n',
+        '      :\n',
+        114,
+    ),
+    run_mutation_control(
+        "private-reset-blocker-authentication-admission-removed",
+        '      cq_validate_podman_retirement_blocker \\\n'
+        '        "$state" "$owner" "$store" "$retirement_blocker" \\\n'
+        '        retirement-in-progress || return 125\n',
+        '      :\n',
+        116,
     ),
 ]
 
@@ -2498,9 +2732,20 @@ def observed_statuses(*labels: str) -> dict[str, int]:
     return {label: observed_case_statuses[label] for label in labels}
 
 
+# A hand-kept map from each retirement step in the guide to the lifecycle
+# cases and mutation controls that exercise it. No check reads, parses, or
+# compares a retirement table or the guide's prose against these rows or their
+# order; a row is only as accurate as its last review.
+retirement_contract_correspondence_scope = (
+    "hand-kept map from retirement protocol step to lifecycle cases and "
+    "mutation controls; no check reads or compares a retirement table, the "
+    "guide's prose, or the order of these rows"
+)
 retirement_contract_correspondence = [
     {
-        "causal_control": controls_by_label["complete-evidence-preflight-removed"],
+        "causal_controls": [
+            controls_by_label["complete-evidence-preflight-removed"],
+        ],
         "controller_predicate_or_transition": (
             "cq_retire_podman_state complete absolute, newline-free, "
             "64-lowercase-hex evidence predicate before every writer"
@@ -2533,12 +2778,27 @@ retirement_contract_correspondence = [
         "row_id": "ready-preflight",
     },
     {
-        "causal_control": controls_by_label["unsafe-destination-missing-stop"],
+        "causal_controls": [
+            controls_by_label["unsafe-destination-missing-stop"],
+            controls_by_label[
+                "retirement-blocker-publication-after-evidence-copy"
+            ],
+        ],
         "controller_predicate_or_transition": (
             "cq_record_podman_reconciliation_stop marker-first publication "
-            "and cq_validate_podman_retirement_blocker authentication"
+            "and cq_validate_podman_retirement_blocker authentication, "
+            "before the retirement directory, the retained evidence copy, or "
+            "any adapter call"
         ),
-        "lifecycle_cases": ["unsafe-receipt-root", "unsafe-receipt-runroot"],
+        "lifecycle_cases": [
+            "unsafe-receipt-root",
+            "unsafe-receipt-runroot",
+            "early-state-marker-write-failure",
+            "early-state-marker-mode-failure",
+            "early-reconciliation-record-write-failure",
+            "early-reconciliation-record-mode-failure",
+            "early-malformed-blocker-evidence",
+        ],
         "observed_outcomes": observed_statuses(
             "unsafe-receipt-root",
             "unsafe-receipt-root-blocker-authentication",
@@ -2550,28 +2810,63 @@ retirement_contract_correspondence = [
             "unsafe-receipt-runroot-validation",
             "unsafe-receipt-runroot-controller",
             "unsafe-receipt-runroot-successor",
+            "early-state-marker-write-failure",
+            "early-state-marker-mode-failure",
+            "early-reconciliation-record-write-failure",
+            "early-reconciliation-record-mode-failure",
+            "early-malformed-blocker-evidence",
         ),
         "row_id": "blocker-publication",
     },
     {
-        "causal_control": controls_by_label["early-retirement-blocker-removed"],
+        "causal_controls": [
+            controls_by_label["early-retirement-blocker-removed"],
+            controls_by_label["private-reset-action-admission-removed"],
+            controls_by_label["private-reset-blocker-path-admission-removed"],
+            controls_by_label[
+                "private-reset-retiring-state-admission-removed"
+            ],
+            controls_by_label[
+                "private-reset-blocker-authentication-admission-removed"
+            ],
+        ],
         "controller_predicate_or_transition": (
             "cq_validate_podman_state_record retiring guard, public ready "
-            "controller rejection, and private fixed reset admission"
+            "controller rejection, and the private retirement-reset "
+            "admission: only system reset --force, an absolute newline-free "
+            "blocker path, a retiring state record, and an authenticated "
+            "retirement-in-progress blocker"
         ),
-        "lifecycle_cases": ["retirement-record-write-failure"],
+        "lifecycle_cases": [
+            "retirement-record-write-failure",
+            "private-admission-wrapper-action",
+            "private-admission-internal-action",
+            "private-admission-newline-blocker",
+            "private-admission-retired-state",
+            "private-admission-fabricated-blocker",
+            "private-admission-wrong-reason",
+            "private-admission-early-publication",
+        ],
         "observed_outcomes": observed_statuses(
             "retirement-record-write-failure",
             "retirement-record-write-failure-validation",
             "retirement-record-write-failure-controller",
             "retirement-record-write-failure-retirement",
             "retirement-record-write-failure-allocation",
+            "private-admission-wrapper-action",
+            "private-admission-internal-action",
+            "private-admission-newline-blocker",
+            "private-admission-retired-state",
+            "private-admission-fabricated-blocker",
+            "private-admission-wrong-reason",
+            "private-admission-early-publication-setup",
+            "private-admission-early-publication",
         ),
         "row_id": "retiring",
     },
     {
-        "causal_control": controls_by_label[
-            "completed-retirement-blocker-check-removed"
+        "causal_controls": [
+            controls_by_label["completed-retirement-blocker-check-removed"],
         ],
         "controller_predicate_or_transition": (
             "authorizing cq_storage_retirement_record_status requires "
@@ -2589,12 +2884,15 @@ retirement_contract_correspondence = [
         "row_id": "failure-while-retiring",
     },
     {
-        "causal_control": controls_by_label[
-            "validated-completion-order-misordered"
+        "causal_controls": [
+            controls_by_label["validated-completion-order-misordered"],
+            controls_by_label["terminal-role-closure-removed"],
         ],
         "controller_predicate_or_transition": (
-            "private pre-removal consistency, blocker removal, authorizing "
-            "post-removal validation, and exact executor terminal closure"
+            "private pre-removal consistency before blocker removal "
+            "(validated-completion-order-misordered), authorizing "
+            "post-removal validation, and exact executor terminal closure "
+            "(terminal-role-closure-removed)"
         ),
         "lifecycle_cases": [
             "acquisition-is-not-executor-closure",
@@ -2978,10 +3276,36 @@ result = {
     "received_controller_sha256": received_controller_sha256,
     "retirement_contract_correspondence": retirement_contract_correspondence,
     "result": "passed",
-    "scope": (
-        "real controller gates and receipts with inert external executable "
-        "adapters; Python adds only LC_CTYPE=C.UTF-8 after exec"
+    "retirement_contract_correspondence_scope": (
+        retirement_contract_correspondence_scope
     ),
+    "received_controller_form": accepted_controllers[received_controller_sha256],
+    "scope": (
+        "real controller gates and receipts with synthetic external executable "
+        "adapters, some of which inject failures through the channels listed "
+        "in injection_channels; the checker requires each recorded podman "
+        "adapter environment to hold LC_CTYPE=C.UTF-8 and otherwise equal the "
+        "controller's exact environment"
+    ),
+    "injection_channels": [
+        "exact-text controller patches gated by SYNTHETIC_* environment "
+        "variables, each recorded in adaptations",
+        "the /usr/bin/python3 interposer: "
+        "SYNTHETIC_SUCCESSOR_AUTHENTICATION_FAILURE=1 rewrites the successor "
+        "marker before its validation, and SYNTHETIC_SUCCESSOR_WRITER_FAILURE=1 "
+        "exits 73 after the marker writer succeeds",
+        "the podman adapter, keyed on argv substrings: mutate-input rewrites "
+        "its named input; /argv-write-failure/ with version pre-creates a "
+        "read-only argv receipt; /version-failure/ with version exits 42; "
+        "synthetic-failure exits 37; with reset, retirement-failure exits 37, "
+        "inventory-failure sets the store root to mode 000, conversion-failure "
+        "creates a non-UTF-8 name under the root, and retained-removal and "
+        "retained-mutation remove or rewrite the retained evidence copy",
+        "the id adapter, which reports SYNTHETIC_UID (default 1000); the "
+        "crun, conmon, and pasta adapters only print a synthetic version",
+        "harness mutation controls, each an exact-text patch of the harness "
+        "listed in mutation_controls",
+    ],
 }
 (work / "result.json").write_text(
     json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"

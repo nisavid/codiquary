@@ -2130,7 +2130,9 @@ safe and owned, retirement reports the inability without claiming a durable
 record.
 
 From the repository root, check the controller environment and receipt
-lifecycle with inert external adapters and a new scratch directory:
+lifecycle with synthetic external adapters and a new scratch directory. Some
+of those adapters inject failures; the checker's result lists each injection
+channel:
 
 ```sh
 CQ_LIFECYCLE_CHECK_WORK=${CQ_LIFECYCLE_CHECK_WORK:?set a new scratch directory}
