@@ -10,10 +10,9 @@ runtime admission before it can authorize proof execution.
 The disposable Tough proof needs rootless Podman stores for source acquisition,
 offline image construction, and executor use. A retained comparison used a
 home-backed VFS store. That record remains historical evidence, but it does not
-authorize a current run. The observed kernel, filesystem, and Podman binary
-prerequisites are compatible with native rootless overlay, and
-`fuse-overlayfs` is absent. Successful rootless overlay operation has not been
-observed for this proposal.
+authorize a current run. This repository records no host observation that
+establishes native rootless overlay compatibility. Successful rootless overlay
+operation has not been observed for this proposal.
 
 An operator direction of 2026-10-05 for this proof's disposable stores asks
 for overlay (native or `fuse-overlayfs`) rather than VFS, with the store root
@@ -118,8 +117,9 @@ either.
 - Keep the home-backed VFS store: rejected because it departs from the
   operator direction of 2026-10-05 described in the context, and its record is
   already superseded evidence.
-- Use `fuse-overlayfs`: rejected because the helper is absent and installing or
-  qualifying new equipment is outside this proposal.
+- Use `fuse-overlayfs`: rejected on scope. This proposal admits native overlay
+  only, the equipment the proof binds includes no FUSE helper, and qualifying
+  one as new equipment is outside this proposal.
 - Let Podman choose its default store: rejected because it can reach unrelated
   state and cannot prove task ownership or bounded retirement.
 - Delete storage paths directly: rejected because path deletion bypasses the
@@ -150,33 +150,33 @@ Relative to its parent, the Rust error helper changes from full-chain traversal
 to one immediate `source()` step. This source correction performs no Rust
 execution and therefore establishes no emitted diagnostic. The proposal also
 changes the controller, its completion validation, and the maintained
-preparation procedure in the lifecycle guide, and the trapped lifecycle
-checker.
+preparation procedure in the lifecycle guide, and the lifecycle checker.
 
 ## Conformance changes
 
-The trapped lifecycle checker maps the explicit `/var/tmp` parent into its
-synthetic case tree. It proves fixed-parent and owner authority, exact
+The lifecycle checker maps the explicit `/var/tmp` parent into its synthetic
+case tree. Its cases assert fixed-parent and owner authority, exact
 acquisition-to-construction-to-executor transitions, overlay argv and ownership
 records, foreign-target and unsafe receipt-destination rejection before engine
 action, truthful current-call controller-stage and reset-attempt accounting,
 durable unsafe-destination, evidence-read, reset, causal first-traversal,
 conversion, and post-reset retention stops,
 authenticated successor and terminal markers, and an exact completed
-retirement. Interrupted successor-marker writing, mode setting, authentication,
-and final transition validation each retain an unready successor that rejects
-validation, controller use, retirement, and later allocation without an adapter action.
-Mutation controls make wrong status, incorrect attempt, missing stop or
-successor markers, a removed first-traversal guard, and removal of the
-transition-commit boundary or final-transition validation fail at their
-intended assertions. No production engine or helper
-executable survives adaptation.
+retirement. For interrupted successor-marker writing, mode setting,
+authentication, and final transition validation, its cases assert that each
+retains an unready successor that rejects validation, controller use,
+retirement, and later allocation without an adapter action. The mutation
+controls for wrong status, incorrect attempt, missing stop or successor
+markers, a removed first-traversal guard, and removal of the transition-commit
+boundary or final-transition validation each expect their own failure status.
+The checker fails if a production engine or helper path survives adaptation.
 
 The lifecycle checker's output includes a retirement correspondence list. It
-is a hand-kept map from each retirement step to the lifecycle cases and
-mutation controls that exercise it. No check reads or compares the retirement
-table, the guide's prose, or the order of the list's rows. The protocol's order
-is exercised by cases and controls instead:
+is a hand-kept, non-exhaustive map from each retirement step to some of the
+lifecycle cases and mutation controls that exercise it; a row does not list
+every such case. No check reads or compares the retirement table, the guide's
+prose, or the order of the list's rows. The protocol's order is exercised by
+cases and controls instead:
 
 - Each early blocker-publication failure runs under a fresh receipt root and
   must leave the adapter call count unchanged, with no retirement directory and
