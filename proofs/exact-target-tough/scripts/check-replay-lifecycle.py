@@ -2732,14 +2732,14 @@ def observed_statuses(*labels: str) -> dict[str, int]:
     return {label: observed_case_statuses[label] for label in labels}
 
 
-# A hand-kept map from each retirement step in the guide to the lifecycle
-# cases and mutation controls that exercise it. No check reads, parses, or
-# compares a retirement table or the guide's prose against these rows or their
-# order; a row is only as accurate as its last review.
+# A hand-kept, non-exhaustive map from each retirement protocol step to some
+# of the lifecycle cases and mutation controls that exercise it. No check
+# reads, parses, or compares a retirement table or the guide's prose against
+# these rows or their order; a row is only as accurate as its last review.
 retirement_contract_correspondence_scope = (
-    "hand-kept map from retirement protocol step to lifecycle cases and "
-    "mutation controls; no check reads or compares a retirement table, the "
-    "guide's prose, or the order of these rows"
+    "hand-kept, non-exhaustive map from retirement protocol step to lifecycle "
+    "cases and mutation controls; no check reads or compares a retirement "
+    "table, the guide's prose, or the order of these rows"
 )
 retirement_contract_correspondence = [
     {
