@@ -8285,10 +8285,14 @@ test -f \
 test -f "$CQ_EXECUTION_STATE/store-retired.json"
 ```
 
-If evidence cannot be retained and authenticated, reset fails, inventory is
-incomplete, any owned root or runroot entry remains, or the engine receipt
-cannot be authenticated, the controller records `reconciliation-required` and
-stops.
+A failure of retirement's initial validation of the ready state, the receipt
+root, or the shape of the evidence path and digest returns before retirement
+writes any record, as the lifecycle section above states. If, after retirement
+has published and authenticated its blocker, evidence cannot be retained and
+authenticated, reset fails, inventory is incomplete, any owned root or runroot
+entry remains, or the engine receipt cannot be authenticated, retirement stops
+and leaves a `reconciliation-required` record and its state-local marker in
+place.
 Keep that state and its evidence for explicit reconciliation. Never remove a
 foreign path, an unmarked default store, or retained evidence to force a clean
 result.
