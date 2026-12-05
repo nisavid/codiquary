@@ -901,7 +901,8 @@ cq_assert_retirement_publication_failure() {{
   case "$publication_label" in
     early-*)
       # The blocker could not be established, so retirement must have returned
-      # before any adapter call, retirement directory, or retained evidence copy.
+      # before any podman adapter call, retirement directory, or retained
+      # evidence copy.
       test "$publication_calls_at_failure" -eq "$publication_calls_before" \
         || exit 105
       test ! -e "$publication_receipts/storage-retirement/$publication_label-evidence" \
@@ -980,9 +981,11 @@ cq_assert_retirement_publication_failure \
   final-retirement-marker-mode-failure final-retirement-marker-mode
 fi
 
-# Private reset admission. Each case calls the private entry directly and must
-# be rejected with status 125 and no added adapter call. Each exit status names
-# the case, so a removal control shows which admission predicate it reached.
+# Private reset admission. Each case calls the six-argument reset wrapper, or
+# the internal entry that wrapper calls, directly; each must be rejected with
+# status 125 and no added podman adapter call. Each exit status names the case,
+# so a removal control shows which admission predicate it reached. The count
+# below reads the podman adapter's call log only.
 cq_count_adapter_calls() {{
   if test -f {shlex.quote(str(calls_path))}; then
     /usr/bin/wc -l < {shlex.quote(str(calls_path))}
@@ -2788,7 +2791,7 @@ retirement_contract_correspondence = [
             "cq_record_podman_reconciliation_stop marker-first publication "
             "and cq_validate_podman_retirement_blocker authentication, "
             "before the retirement directory, the retained evidence copy, or "
-            "any adapter call"
+            "any podman adapter call"
         ),
         "lifecycle_cases": [
             "unsafe-receipt-root",
