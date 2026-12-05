@@ -2141,10 +2141,11 @@ python3 proofs/exact-target-tough/scripts/check-replay-lifecycle.py \
   "$CQ_LIFECYCLE_CHECK_WORK"
 ```
 
-The checker's result includes a retirement correspondence list: a hand-kept
-map from each retirement step to the lifecycle cases and mutation controls
-that exercise it. No check reads or compares that list with the retirement
-steps above or their order; the cases and controls carry the assertions.
+The checker's result includes a retirement correspondence list: a hand-kept,
+non-exhaustive map from each retirement step to some of the lifecycle cases
+and mutation controls that exercise it; a row does not list every such case.
+No check reads or compares that list with the retirement steps above or their
+order; the cases and controls carry the assertions.
 
 ### Restore the public Linux executor inputs
 
