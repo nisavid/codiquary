@@ -366,8 +366,10 @@ Every native OCI action crosses one controller interface. It verifies the
 reviewed Podman, crun, conmon, and pasta bytes immediately before each action,
 selects `/usr/bin/crun` and `/usr/bin/conmon` through Podman's shared global
 option array, records their versions and the exact argv, and writes the result
-to a canonical task-owned receipt directory outside the reset root and
-runroot. Podman's [`--conmon` global
+to a new receipt directory under the absolute, existing receipt root its
+caller names. Store retirement separately requires its receipt root to be
+canonical, owned by the invoking UID, mode 0700, and outside the store's root
+and runroot. Podman's [`--conmon` global
 option](https://docs.podman.io/en/v6.1.0/markdown/podman.1.html)
 selects the conmon binary instead of the configured default. Each fresh
 controller state contains explicit empty `containers.conf` and `mounts.conf`
@@ -2085,7 +2087,7 @@ their exact retained-evidence digest. Before its first fallible retirement
 mutation, retirement authenticates the receipt root and publishes a mode-0400
 reconciliation record with a matching mode-0400 state-local marker. If that
 blocker cannot be established and authenticated, retirement returns before
-creating the retirement directory, copying evidence, or invoking an adapter.
+creating the retirement directory, copying evidence, or invoking reset.
 The blocker remains authoritative while retirement authenticates the retained-
 copy destination outside root and runroot, copies the evidence, verifies the
 retained digest, and then uses the same explicit overlay root, runroot, owner,
