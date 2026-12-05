@@ -32,8 +32,8 @@ name and three sequential store names: `acquisition`, `construction`, and
 `/var/tmp/codiquary-exact-target-tough/<owner>/<store>`, with `root` and
 `runroot` beneath that directory. The controller passes the driver, root,
 runroot, runtime, conmon, event backend, and closed empty configuration on
-every engine call, and each controller call verifies the pinned network
-helper's digest.
+every engine call, and a controller call verifies the pinned network helper's
+digest before its first engine call.
 
 The fixed storage parent is a canonical nonsymlink directory owned by the
 invoking rootless UID with mode 0700. An existing owner directory must meet the
@@ -98,14 +98,19 @@ conversion must succeed. After reset, the retained copy, retirement record,
 and matching marker must still authenticate. Successor preparation
 authenticates its complete marker and the retirement-record digest before
 returning; terminal retirement authenticates without naming a successor.
-Missing, changed, unreadable, unsafe, or inside-store evidence;
-unsafe receipt placement; failed evidence retention or reset; incomplete
-inventory traversal or conversion; remaining resources; or failed post-reset
-authentication records `reconciliation-required` without inventing an engine
-or evidence observation and leaves the state available for review.
-Receipt placement inside a reset target records the stop in the authenticated
-state. An unsafe storage-retirement child under a safe owned receipt parent
-records the stop in that parent without writing the rejected child.
+Missing, changed, unreadable, unsafe, or inside-store evidence; a validated
+receipt parent inside a reset target; an unsafe storage-retirement child;
+failed evidence retention or reset; incomplete inventory traversal or
+conversion; remaining resources; or failed post-reset authentication records
+`reconciliation-required` without inventing an engine or evidence observation
+and leaves the state available for review. Each of those stops is recorded
+only after retirement has validated the ready store, the receipt parent (an
+existing canonical directory owned by the invoking UID with mode 0700), and
+the shape of the evidence path and digest; a failure of any of those checks
+returns before retirement writes any record. A receipt parent that passes them
+but lies inside a reset target records the stop in the authenticated state. An
+unsafe storage-retirement child under a safe owned receipt parent records the
+stop in that parent without writing the rejected child.
 
 ## Authority effect
 
@@ -166,7 +171,8 @@ authenticated successor and terminal markers, and an exact completed
 retirement. For interrupted successor-marker writing, mode setting,
 authentication, and final transition validation, its cases assert that each
 retains an unready successor that rejects validation, controller use,
-retirement, and later allocation without an adapter action. The mutation
+retirement, and later allocation without a call to the checker's synthetic
+Podman adapter. The mutation
 controls for wrong status, incorrect attempt, missing stop or successor
 markers, a removed first-traversal guard, removal of the transition-commit
 boundary, and publication ahead of final-transition validation each expect
@@ -181,11 +187,13 @@ prose, or the order of the list's rows. The protocol's order is exercised by
 cases and controls instead:
 
 - Each early blocker-publication failure runs under a fresh receipt root and
-  must leave the adapter call count unchanged, with no retirement directory and
+  must leave the synthetic Podman adapter's call count unchanged, with no
+  retirement directory and
   no evidence copy. A mutation control that moves blocker publication after the
   evidence copy expects its own failure status.
 - Direct calls to the private reset entry must be rejected with status 125 and
-  no added adapter call for a non-reset action, an unsafe blocker path, a
+  no added call to the synthetic Podman adapter for a non-reset action, an
+  unsafe blocker path, a
   retired state, a fabricated blocker, a blocker with the wrong reason, and the
   state an early publication failure leaves. A removal control for each of the
   entry's four admission predicates expects its own failure status.
@@ -213,8 +221,10 @@ of the proof boundary. The relevant failure modes and controls are:
   binds that record and exact replacement path before the new ownership record
   becomes usable.
 - Overlay mount or path substitution: every engine call fixes `overlay`, root,
-  runroot, runtime, conmon, configuration, and helper paths; admission must
-  observe OCI config, shared-memory, and conmon paths inside the owned state.
+  runroot, runtime, conmon, and configuration paths, and a controller call
+  verifies the pinned network helper's digest before its first engine call;
+  admission must observe OCI config, shared-memory, and conmon paths inside the
+  owned state.
 - Cleanup failure: the controller records whether reset ran and whether
   inventory completed, emits `reconciliation-required`, and preserves the
   state rather than claiming retirement or an empty inventory.
