@@ -2112,11 +2112,14 @@ removes the unready record as the final commit boundary before returning. A
 writer, mode, or authentication failure publishes
 no usable successor; the durable unready record blocks validation, controller
 use, retirement, and later allocation before any engine action.
-Missing, changed, unreadable, unsafe, or inside-store evidence; unsafe receipt
-placement; failed retention or reset; incomplete inventory traversal or
-conversion; failed post-reset retention; remaining resources; wrong
-successors; and consumed predecessors create a durable reconciliation stop
-and grant no successor allocation. Validate the executor's terminal
+Missing, changed, unreadable, unsafe, or inside-store evidence; a validated
+receipt root that lies inside root or runroot; an unsafe storage-retirement
+child; failed retention or reset; incomplete inventory traversal or
+conversion; failed post-reset retention; and remaining resources create a
+durable reconciliation stop and grant no successor allocation. Successor
+preparation rejects a wrong successor or an already consumed predecessor
+before it creates any successor state; it writes no stop record and grants no
+successor allocation. Validate the executor's terminal
 retirement without inventing a successor. The executor can remain for the
 next accepted Tough phase, but the final accepted phase must use the same
 retirement path at end of use.
@@ -2124,12 +2127,14 @@ retirement path at end of use.
 Disposable version-1 ownership records remain historical bytes. Do not upgrade,
 rebind, or reuse them as version-2 transition evidence.
 
-Receipt placement inside root or runroot leaves its record in the authenticated
-state, outside both reset targets. An unsafe storage-retirement child under an
-authenticated receipt parent leaves its record in that parent. The controller
-does not follow, repair, or write the rejected child. When neither location is
-safe and owned, retirement reports the inability without claiming a durable
-record.
+Retirement writes a stop record only after it has validated the ready state,
+the receipt root (an existing canonical directory owned by the invoking UID
+with mode 0700), and the shape of the evidence path and digest; a failure of
+any of those checks returns before it writes any record. A receipt root that
+passes them but lies inside root or runroot leaves its record in the
+authenticated state, outside both reset targets. An unsafe storage-retirement
+child under an authenticated receipt parent leaves its record in that parent.
+The controller does not follow, repair, or write the rejected child.
 
 From the repository root, check the controller environment and receipt
 lifecycle with synthetic external adapters and a new scratch directory. Some
@@ -8281,8 +8286,9 @@ test -f "$CQ_EXECUTION_STATE/store-retired.json"
 ```
 
 If evidence cannot be retained and authenticated, reset fails, inventory is
-incomplete, any owned root or runroot entry remains, or the receipt cannot be
-authenticated, the controller records `reconciliation-required` and stops.
+incomplete, any owned root or runroot entry remains, or the engine receipt
+cannot be authenticated, the controller records `reconciliation-required` and
+stops.
 Keep that state and its evidence for explicit reconciliation. Never remove a
 foreign path, an unmarked default store, or retained evidence to force a clean
 result.
