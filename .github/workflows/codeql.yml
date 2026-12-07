@@ -1,8 +1,6 @@
-name: CodeQL
+name: CodeQL (main)
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   schedule:
@@ -17,7 +15,7 @@ permissions:
 
 jobs:
   analyze:
-    name: CodeQL (${{ matrix.language }})
+    name: CodeQL (${{ matrix.language }}) on main
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -48,7 +46,7 @@ jobs:
           category: /language:${{ matrix.language }}
 
   required:
-    name: CodeQL analysis gate
+    name: CodeQL analysis gate on main
     needs: [analyze]
     if: ${{ always() }}
     runs-on: ubuntu-latest

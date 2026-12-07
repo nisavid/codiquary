@@ -1,0 +1,390 @@
+name: Pull request CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: pull-request-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  conventional-commits:
+    name: Conventional commit compliance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Conventional Commits
+        uses: cocogitto/cocogitto-action@52d0023b4396897f1815648e553db2ab8d782f3a # v4.2.0
+        with:
+          command: check
+
+  conventional-commits-gate:
+    name: Conventional commits gate
+    needs: [conventional-commits]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # Required to upload CodeQL SARIF results.
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - rust
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          build-mode: none
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          category: /language:${{ matrix.language }}
+
+  codeql-analysis-gate:
+    name: CodeQL analysis gate
+    needs: [analyze]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: low
+          retry-on-snapshot-warnings: true
+
+  dependency-review-gate:
+    name: Dependency review gate
+    needs: [dependency-review]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  repository-policy:
+    name: Repository policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install workflow-policy parser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/policy-venv"
+          "$RUNNER_TEMP/policy-venv/bin/python" -m pip install -r scripts/requirements-policy.txt
+          printf '%s\n' "$RUNNER_TEMP/policy-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Test workflow reference validation
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Validate repository policy
+        run: ./scripts/check-repository.sh
+
+  repository-policy-gate:
+    name: Repository policy gate
+    needs: [repository-policy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  build:
+    name: Rust build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+      BUILD_TARGET: ${{ matrix.target }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned build toolchain
+        env:
+          RUSTUP_HOME: ${{ runner.temp }}/codiquary-rustup
+          CARGO_HOME: ${{ runner.temp }}/codiquary-cargo
+        run: |
+          set -euo pipefail
+          printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install 1.98.1 --profile minimal --component clippy --component rustfmt --no-self-update
+
+      - name: Record the native build environment
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$BUILD_ARCH"
+          rustup run 1.98.1 rustc --version --verbose
+          rustup run 1.98.1 cargo --version --verbose
+          uname -a
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cat /etc/os-release
+            ldd --version
+            cc --version
+          else
+            sw_vers
+            xcodebuild -version
+            xcrun --show-sdk-version
+            cc --version
+          fi
+
+      - name: Check formatting
+        run: rustup run 1.98.1 cargo fmt --all -- --check
+
+      - name: Lint all targets offline
+        run: rustup run 1.98.1 cargo clippy --frozen --all-targets --all-features --target "$BUILD_TARGET" -- -D warnings
+
+      - name: Build all targets offline
+        run: rustup run 1.98.1 cargo build --frozen --all-targets --all-features --target "$BUILD_TARGET"
+
+      - name: Run all tests offline
+        run: rustup run 1.98.1 cargo test --frozen --all-targets --all-features --target "$BUILD_TARGET"
+
+      - name: Check documentation offline
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: rustup run 1.98.1 cargo doc --frozen --no-deps --all-features --target "$BUILD_TARGET"
+
+  rust-build-gate:
+    name: Rust build gate
+    needs: [build]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  required:
+    name: All gates
+    needs:
+      - conventional-commits-gate
+      - codeql-analysis-gate
+      - dependency-review-gate
+      - repository-policy-gate
+      - rust-build-gate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Check required job results
+        if: ${{ always() }}
+        shell: sh
+        working-directory: .
+        env:
+          NEEDS_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          printf 'Needed job results: %s\n' "$NEEDS_RESULTS"
+          remaining=$NEEDS_RESULTS
+          while :; do
+            case "$remaining" in
+              success) exit 0 ;;
+              success,*) remaining=${remaining#*,} ;;
+              *) exit 1 ;;
+            esac
+          done
+
+  # Source: nisavid/pipelines@bd204d966a8640fd0f15cd4c9f5350d8d173934c
+  gate-passed:
+    needs: [required]
+    if: >-
+      needs.required.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    continue-on-error: true
+    timeout-minutes: 1
+    concurrency:
+      group: gate-passed-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Comment on the pull request
+        shell: bash
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN # Use this job's GITHUB_TOKEN.
+
+          marker="<!-- gate-passed:$PR_HEAD_SHA -->"
+          body=$(printf "All gates in this run passed at %s. Check the pull request's merge status separately, including app checks and gates outside this run.\n\n%s" "${PR_HEAD_SHA:0:7}" "$marker")
+
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
+          existing=$(gh api --paginate --slurp "$comments?per_page=100" |
+            jq -r --arg sha "$PR_HEAD_SHA" --arg marker "$marker" '
+              def legacy_comment($lines):
+                "<!-- gate-passed:" as $prefix | ":\($sha) -->" as $suffix |
+                ($lines[2] // "") as $line |
+                ($line | ltrimstr($prefix) | rtrimstr($suffix)) as $gate |
+                ($line | startswith($prefix) and endswith($suffix)) and
+                ($lines[1] == "") and
+                ($lines[0] == "\($gate) passed at \($sha[0:7]).");
+              first(.[][] | select(.user.login == "github-actions[bot]") |
+                ((.body // "") | split("\n")) as $lines |
+                select(($lines | index($marker)) != null or legacy_comment($lines)) | true) // empty
+            ')
+          current_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha // empty')
+          if [[ -z "$current_head" ]]; then
+            printf 'Could not read the current pull request head.\n' >&2
+            exit 1
+          fi
+          if [[ "$current_head" != "$PR_HEAD_SHA" ]]; then
+            printf 'Skipping comment for %s. Pull request head is %s.\n' "$PR_HEAD_SHA" "$current_head"
+            exit 0
+          fi
+
+          if [[ -z "$existing" ]]; then
+            gh api --silent --method POST "$comments" -f "body=$body"
+          fi
