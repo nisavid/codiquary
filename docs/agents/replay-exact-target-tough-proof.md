@@ -8457,13 +8457,17 @@ source and locks but waits for its separate native admission.
 Before the final replay starts, the coordinator acquires the repository policy
 tooling on the host, at the reviewed revision. This is a coordinator-owned
 acquisition step, so it may use the network. The requirements file pins every
-package by hash and admits only binary wheels.
+package by hash and admits only binary wheels. The step stops if `.venv`
+already exists, because pip accepts an installed package without checking its
+hash; remove an existing `.venv` first.
 
 ```sh
 CQ_REVISION=${CQ_REVISION:?set the clean reviewed revision}
 (
   cd "$CQ_REPO"
   test "$(git rev-parse HEAD)" = "$CQ_REVISION"
+  test -z "$(git status --porcelain=v1)"
+  test ! -e .venv
   python3 -m venv .venv
   .venv/bin/python -m pip install -r scripts/requirements-policy.txt
   test -z "$(git status --porcelain=v1)"
