@@ -8454,6 +8454,24 @@ review on the same revision. The Linux final uses the same reviewed image
 digest as fixture authoring, red, and green. Hosted macOS uses the same reviewed
 source and locks but waits for its separate native admission.
 
+Before the final replay starts, the coordinator acquires the repository policy
+tooling on the host, at the reviewed revision. This is a coordinator-owned
+acquisition step, so it may use the network. The requirements file pins every
+package by hash and admits only binary wheels.
+
+```sh
+CQ_REVISION=${CQ_REVISION:?set the clean reviewed revision}
+(
+  cd "$CQ_REPO"
+  test "$(git rev-parse HEAD)" = "$CQ_REVISION"
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r scripts/requirements-policy.txt
+  test -z "$(git status --porcelain=v1)"
+)
+```
+
+The final replay itself uses no network:
+
 ```sh
 CQ_REVISION=${CQ_REVISION:?set the clean reviewed revision}
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
@@ -8524,9 +8542,8 @@ cq_linux_run /bin/bash -c '
 '
 
 (
-  python3 -m venv .venv
+  cd "$CQ_REPO"
   . .venv/bin/activate
-  python -m pip install -r scripts/requirements-policy.txt
   ./scripts/check-repository.sh
 )
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
@@ -8534,8 +8551,8 @@ test -z "$(git status --porcelain=v1)"
 ```
 
 The repository policy check runs on the host, at the same revision, in the
-policy environment that `CONTRIBUTING.md` sets up. It needs PyYAML, which the
-offline executor does not admit.
+policy environment that `CONTRIBUTING.md` sets up and that the acquisition step
+above installed. It needs PyYAML, which the offline executor does not admit.
 
 `replay.sh` must write `environment.json`, `source-and-locks.json`, and
 `cases.jsonl`; `environment.json` must record
