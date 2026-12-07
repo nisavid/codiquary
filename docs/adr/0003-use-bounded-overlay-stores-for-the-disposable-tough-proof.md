@@ -1,4 +1,4 @@
-# ADR 0002: Use bounded overlay stores for the disposable Tough proof
+# ADR 0003: Use bounded overlay stores for the disposable Tough proof
 
 ## Status
 
