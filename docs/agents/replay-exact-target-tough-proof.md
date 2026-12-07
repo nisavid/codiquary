@@ -8512,7 +8512,6 @@ cq_linux_run /bin/bash -c '
   "$proof/scripts/replay.sh" \
     --manifest "$repo/fixtures/conformance/exact-target-v1/manifest.json" \
     --platform linux-x86_64 --output "$evidence"
-  /bin/bash "$repo/scripts/check-repository.sh"
   git -C "$repo" diff --check
   test -z "$(git -C "$repo" status --porcelain=v1)"
   (
@@ -8523,7 +8522,20 @@ cq_linux_run /bin/bash -c '
       >evidence.sha256
   )
 '
+
+(
+  python3 -m venv .venv
+  . .venv/bin/activate
+  python -m pip install -r scripts/requirements-policy.txt
+  ./scripts/check-repository.sh
+)
+test "$(git rev-parse HEAD)" = "$CQ_REVISION"
+test -z "$(git status --porcelain=v1)"
 ```
+
+The repository policy check runs on the host, at the same revision, in the
+policy environment that `CONTRIBUTING.md` sets up. It needs PyYAML, which the
+offline executor does not admit.
 
 `replay.sh` must write `environment.json`, `source-and-locks.json`, and
 `cases.jsonl`; `environment.json` must record
