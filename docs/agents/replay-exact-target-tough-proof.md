@@ -165,14 +165,20 @@ cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
   -p "$CQ_PACKAGE" --precise "$CQ_VERSION" --config net.offline=false
 ```
 
-Everything after the lock commands runs unchanged. A targeted update keeps
-every other locked version as it was, so it does not re-establish their yank
-status; the renewal record says so. The renewal of 2026-12-10 moved rustls from
-0.23.45 to 0.23.48 in both locks, past four GitHub advisories against
-0.23.45. A worker ran it on the coordinator's commission. The coordinator
-must review and freeze its outputs before any compilation, and the
-security-boundary review over the renewed locks is owed before dependent
-replay.
+Everything after the lock commands runs unchanged. A targeted update moves
+the named package and whatever Cargo must move with it, and it can re-resolve
+other entries or dependency edges. Diff each lock against the previous
+checkpoint, account for every changed entry (version, checksum, or dependency
+edge) before the freeze, and stop on any change that cannot be explained. The
+update does not re-establish the yank status of the entries it leaves
+unchanged; record that limit with the renewal, in the pull request and the
+checkpoint freeze. The renewal of 2026-12-10 moved rustls from 0.23.45 to
+0.23.48 in both locks, past four GitHub advisories against 0.23.45. In the
+workspace lock it also re-pointed the getrandom dependency of tempfile 3.27.0
+from 0.4.3 to 0.3.4; both versions were already locked. A worker ran it on the
+coordinator's commission. The coordinator must review and freeze its outputs
+before any compilation, and the security-boundary review over the renewed
+locks is owed before dependent replay.
 
 Resolve the locks only once per checkpoint. After the coordinator freezes
 those exact files, confirm the actual hosted macOS arm64 graph without
