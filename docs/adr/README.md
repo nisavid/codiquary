@@ -14,3 +14,7 @@ genesis work.
 Proposed records:
 
 - [ADR 0002: Parse workflow action references structurally](0002-parse-workflow-action-references.md)
+
+Proposed records awaiting maintainer approval and runtime admission:
+
+- [ADR 0003: Use bounded overlay stores for the disposable Tough proof](0003-use-bounded-overlay-stores-for-the-disposable-tough-proof.md)
