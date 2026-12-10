@@ -192,9 +192,11 @@ update moves the named package and whatever Cargo must move with it, and it
 can re-resolve other entries or dependency edges. Diff each lock against the
 previous checkpoint, account for every changed entry (version, checksum, or
 dependency edge) before the freeze, and stop on any change that cannot be
-explained. The update does not re-establish the yank status of the entries it
-leaves unchanged; record that limit with the renewal, in the pull request and
-the checkpoint freeze. A renewal also re-derives this guide's pins. Each old
+explained. The update does not re-establish the yank status of any entry whose
+version its non-precise resolution did not newly select, including an entry
+changed only in a dependency edge; record that limit with the renewal, in the
+pull request and the checkpoint freeze. A renewal also re-derives this guide's
+pins. Each old
 lock digest is the SHA-256 of all the bytes of one lock file,
 `$CQ_PROOF/Cargo.lock` or `$CQ_PROOF/locks/tough-workspace.Cargo.lock`, as
 previously committed; replace every literal of it in this guide with the
@@ -216,8 +218,9 @@ that neither old lock digest nor the old phase-command hash occurs anywhere
 in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to
 0.23.48 in both locks, past four GitHub advisories against 0.23.45. In the
 workspace lock it also re-pointed the getrandom dependency of tempfile 3.27.0
-from 0.4.3 to 0.3.4; both versions were already locked. A worker ran it on the
-coordinator's commission. The coordinator must review and freeze its outputs
+from 0.4.3 to 0.3.4; tempfile kept its locked version, and both getrandom
+versions were already locked. A worker ran it on the coordinator's
+commission. The coordinator must review and freeze its outputs
 before any compilation, and the security-boundary review over the renewed
 locks is owed before dependent replay.
 
