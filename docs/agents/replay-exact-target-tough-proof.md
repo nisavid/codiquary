@@ -22,7 +22,8 @@ rebinding. There is no VFS or fuse-overlayfs fallback.
 
 The public Rust test is fixed at SHA-256
 `b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
-and the phase command is fixed at SHA-256
+and the phase command (the fenced `sh` block whose first line is
+`CQ_PHASE=exact-match-red`) is fixed at SHA-256
 `b0294386ccb284fa351bc12c58cb4fcff5b997cb97f709b75aeea5087e819de1`.
 Relative to its parent, the Rust error helper changes from traversing the full
 error chain to reading one immediate `source()` step. No Rust execution in this
@@ -156,13 +157,34 @@ cp "$CQ_PROOF/.work/tough/Cargo.lock" \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock"
 ```
 
-Then give the proof root the exact version that this non-precise update
-selected, as Cargo reported it:
+Stop after this block. Cargo's output includes an `Updating` line that names
+the package with its old and new versions, such as
+`Updating rustls v0.23.45 -> v0.23.48`. Set `CQ_VERSION` to the new version
+without its leading `v` (`0.23.48` in that example), then run this block in
+the same shell. It gives the proof root that exact version, then fails unless
+the package's entry at that version (its `name`, `version`, `source`, and
+`checksum` lines) is identical in `$CQ_PROOF/Cargo.lock` and
+`$CQ_PROOF/locks/tough-workspace.Cargo.lock`:
 
 ```sh
-CQ_VERSION=${CQ_VERSION:?set CQ_VERSION to the version the workspace update selected}
+CQ_VERSION=${CQ_VERSION:?set CQ_VERSION to the new version without its v}
 cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
   -p "$CQ_PACKAGE" --precise "$CQ_VERSION" --config net.offline=false
+cq_lock_entry() {
+  awk -v name="name = \"$CQ_PACKAGE\"" \
+    -v version="version = \"$CQ_VERSION\"" '
+    BEGIN { RS = "" }
+    { split($0, line, "\n") }
+    line[2] == name && line[3] == version {
+      for (i = 2; line[i] ~ /^(name|version|source|checksum) = /; i++)
+        print line[i]
+    }' "$1"
+}
+cq_entry=$(cq_lock_entry "$CQ_PROOF/Cargo.lock")
+if test -z "$cq_entry" || test "$cq_entry" != \
+  "$(cq_lock_entry "$CQ_PROOF/locks/tough-workspace.Cargo.lock")"; then
+  echo "$CQ_PACKAGE $CQ_VERSION differs between the two locks" >&2; exit 1
+fi
 ```
 
 Everything after the lock commands runs unchanged in that block. A targeted
@@ -174,11 +196,16 @@ explained. The update does not re-establish the yank status of the entries it
 leaves unchanged; record that limit with the renewal, in the pull request and
 the checkpoint freeze. A renewal also re-derives this guide's pins: replace
 every literal of both old lock digests in this guide with the SHA-256 of the
-new committed lock bytes, then recompute the phase command's SHA-256 (its
-block checks the workspace lock digest) and update it where this guide states
-it and in ADR 0003. Confirm that the controller block's hash did not move and
-that neither old lock digest nor the old phase-command hash occurs anywhere
-in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to
+new committed lock bytes, then recompute the phase command's SHA-256 and
+update it where this guide states it and in ADR 0003. The phase command is
+the fenced `sh` block whose first line is `CQ_PHASE=exact-match-red`; it
+checks the workspace lock digest. Its SHA-256 is taken over the lines between
+its opening and closing fences, fences excluded, each line ending in a
+newline. Confirm that the controller block did not move: its hash must still
+be the reviewed final controller hash that
+`proofs/exact-target-tough/scripts/check-replay-lifecycle.py` accepts. Also
+confirm that neither old lock digest nor the old phase-command hash occurs
+anywhere in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to
 0.23.48 in both locks, past four GitHub advisories against 0.23.45. In the
 workspace lock it also re-pointed the getrandom dependency of tempfile 3.27.0
 from 0.4.3 to 0.3.4; both versions were already locked. A worker ran it on the
