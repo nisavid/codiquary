@@ -192,37 +192,42 @@ update moves the named package and whatever Cargo must move with it, and it
 can re-resolve other entries or dependency edges. Diff each lock against the
 previous checkpoint, account for every changed entry (version, checksum, or
 dependency edge) before the freeze, and stop on any change that cannot be
-explained. The update does not re-establish the yank status of any entry whose
-version its non-precise resolution did not newly select, including an entry
-changed only in a dependency edge; record that limit with the renewal, in the
-pull request and the checkpoint freeze. A renewal also re-derives this guide's
-pins. Each old
-lock digest is the SHA-256 of all the bytes of one lock file,
-`$CQ_PROOF/Cargo.lock` or `$CQ_PROOF/locks/tough-workspace.Cargo.lock`, as
-previously committed; replace every literal of it in this guide with the
-SHA-256 of all the bytes of the same file as newly committed. Then recompute
-the phase command's SHA-256 and update it where this guide states it and in
-ADR 0003. The phase command is the fenced `sh` block whose first line is
-`CQ_PHASE=exact-match-red`; it checks the workspace lock digest. Its SHA-256
-is taken over the lines between its opening and closing fences, fences
-excluded, each line ending in a newline. Confirm that the controller block
-did not change. It is the fenced `sh` block whose first line begins with
-`CQ_PODMAN_SHA256`. Its SHA-256 is taken over the bytes from the start of
-that first line up to, but not including, the newline that ends the block's
-last line, and must still equal
+explained. The update establishes yank status only for a version new to the
+workspace lock, meaning a `name` and `version` pair present in the newly
+committed `$CQ_PROOF/locks/tough-workspace.Cargo.lock` and absent from it as
+previously committed; the proof root's `--precise` entry at that same version
+shares that status. It does not re-establish the yank status of any other entry
+in either lock, whether unchanged, changed only in a dependency edge, or an
+already-locked version that another entry's edge now reaches; record that limit
+with the renewal, in the pull request and the checkpoint freeze. A renewal also
+re-derives this guide's pins. Each old lock digest is the SHA-256 of all the
+bytes of one lock file, `$CQ_PROOF/Cargo.lock` or
+`$CQ_PROOF/locks/tough-workspace.Cargo.lock`, as previously committed; replace
+every literal of it in this guide with the SHA-256 of all the bytes of the same
+file as newly committed. Then recompute the phase command's SHA-256 and update
+it where this guide states it and in ADR 0003. The phase command is the fenced
+`sh` block whose first line is `CQ_PHASE=exact-match-red`; it checks the
+workspace lock digest. Its SHA-256 is taken over the lines between its opening
+and closing fences, fences excluded, each line ending in a newline. Confirm
+that the controller block did not change. It is the fenced `sh` block whose
+first line begins with `CQ_PODMAN_SHA256`. Its SHA-256 is taken over the bytes
+from the start of that first line up to, but not including, the newline that
+ends the block's last line, and must still equal
 `68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f`, the
 reviewed final controller hash in
 `proofs/exact-target-tough/scripts/check-replay-lifecycle.py`. That span
 differs from the phase command's only by that final newline. Also confirm
 that neither old lock digest nor the old phase-command hash occurs anywhere
-in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to
-0.23.48 in both locks, past four GitHub advisories against 0.23.45. In the
-workspace lock it also re-pointed the getrandom dependency of tempfile 3.27.0
-from 0.4.3 to 0.3.4; tempfile kept its locked version, and both getrandom
-versions were already locked. A worker ran it on the coordinator's
-commission. The coordinator must review and freeze its outputs
-before any compilation, and the security-boundary review over the renewed
-locks is owed before dependent replay.
+in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to 0.23.48 in
+both locks, past four GitHub advisories against 0.23.45; rustls 0.23.48 was the
+only version new to the workspace lock. In the workspace lock it also
+re-pointed the getrandom dependency of tempfile 3.27.0 from 0.4.3 to 0.3.4;
+tempfile kept its locked version, and both getrandom versions were already
+locked, so the yank status of getrandom 0.3.4 and tempfile 3.27.0 was not
+re-established. A worker ran it on the coordinator's commission. The
+coordinator must review and freeze its outputs before any compilation, and the
+security-boundary review over the renewed locks is owed before dependent
+replay.
 
 Resolve the locks only once per checkpoint. After the coordinator freezes
 those exact files, confirm the actual hosted macOS arm64 graph without
