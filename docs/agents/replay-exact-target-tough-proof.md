@@ -23,7 +23,7 @@ rebinding. There is no VFS or fuse-overlayfs fallback.
 The public Rust test is fixed at SHA-256
 `b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
 and the phase command is fixed at SHA-256
-`2e6a5a6a9fbd0197e8983a0c889251badb3b27669eb5b9c5655fd989fdffedbc`.
+`b0294386ccb284fa351bc12c58cb4fcff5b997cb97f709b75aeea5087e819de1`.
 Relative to its parent, the Rust error helper changes from traversing the full
 error chain to reading one immediate `source()` step. No Rust execution in this
 source correction establishes the emitted diagnostic.
@@ -139,8 +139,44 @@ sha256sum "$CQ_PROOF/Cargo.lock" \
   >"$CQ_EVIDENCE/locks.sha256"
 ```
 
-Resolve the locks only once. After the coordinator freezes those exact files,
-confirm the actual hosted macOS arm64 graph without regenerating either lock.
+A renewal replaces the checkpoint when one locked input must move, for
+example to take a security fix. It voids the previous checkpoint and every
+piece of evidence that depends on either lock. Run the block above with its
+lock commands, from `mkdir -p` through the copy into `locks/`, replaced by a
+targeted update of the one package in each root. Install the committed
+workspace lock, update the workspace root first, and copy the result back:
+
+```sh
+CQ_PACKAGE=${CQ_PACKAGE:?set CQ_PACKAGE to the one package to move}
+cp "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
+  "$CQ_PROOF/.work/tough/Cargo.lock"
+cargo update --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  -p "$CQ_PACKAGE" --config net.offline=false
+cp "$CQ_PROOF/.work/tough/Cargo.lock" \
+  "$CQ_PROOF/locks/tough-workspace.Cargo.lock"
+```
+
+Then give the proof root the exact version that this non-precise update
+selected, as Cargo reported it:
+
+```sh
+CQ_VERSION=${CQ_VERSION:?set CQ_VERSION to the version the workspace update selected}
+cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
+  -p "$CQ_PACKAGE" --precise "$CQ_VERSION" --config net.offline=false
+```
+
+Everything after the lock commands runs unchanged. A targeted update keeps
+every other locked version as it was, so it does not re-establish their yank
+status; the renewal record says so. The renewal of 2026-12-10 moved rustls from
+0.23.45 to 0.23.48 in both locks, past four GitHub advisories against
+0.23.45. A worker ran it on the coordinator's commission. The coordinator
+must review and freeze its outputs before any compilation, and the
+security-boundary review over the renewed locks is owed before dependent
+replay.
+
+Resolve the locks only once per checkpoint. After the coordinator freezes
+those exact files, confirm the actual hosted macOS arm64 graph without
+regenerating either lock.
 On the hosted macOS checkout, set a fresh public-source directory, Cargo home,
 and evidence directory, then run:
 
@@ -3770,9 +3806,9 @@ test -z "$(git -C "$CQ_REPO" status --porcelain=v1)"
   sha256sum -c "$CQ_PROOF/source-archives.sha256"
 )
 printf '%s  %s\n' \
-  1d69534c34fc55d999c7cac409c5b44d2f036e6612e37a3021eb6f3d01cf57f4 \
+  20f4129bd3723347ee49a6b6a5126fa113d511ab6d4362dd2a569dc9badf2ba7 \
   "$CQ_PROOF/Cargo.lock" \
-  12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+  dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   | sha256sum -c -
 
@@ -3781,7 +3817,7 @@ printf '%s  %s\n' \
 cp "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   "$CQ_PROOF/.work/tough/Cargo.lock"
 printf '%s  %s\n' \
-  12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+  dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
   "$CQ_PROOF/.work/tough/Cargo.lock" \
   | sha256sum -c -
 
@@ -3863,9 +3899,9 @@ test ! -e "$CQ_EXECUTION_CARGO_HOME"
 test ! -e "$CQ_CARGO_INVENTORY"
 mkdir -p "$(dirname "$CQ_CARGO_INVENTORY")"
 printf '%s  %s\n' \
-  1d69534c34fc55d999c7cac409c5b44d2f036e6612e37a3021eb6f3d01cf57f4 \
+  20f4129bd3723347ee49a6b6a5126fa113d511ab6d4362dd2a569dc9badf2ba7 \
   "$CQ_PROOF/Cargo.lock" \
-  12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+  dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   | sha256sum -c -
 
@@ -4361,8 +4397,8 @@ CQ_EXECUTOR_CONFIG_SHA256=$(python3 -c \
 [[ "$CQ_EXECUTOR_CONFIG_SHA256" =~ ^[0-9a-f]{64}$ ]]
 CQ_EXECUTOR_IMAGE_ID="sha256:$CQ_EXECUTOR_CONFIG_SHA256"
 
-CQ_PROOF_LOCK_SHA256=1d69534c34fc55d999c7cac409c5b44d2f036e6612e37a3021eb6f3d01cf57f4
-CQ_TOUGH_LOCK_SHA256=12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb
+CQ_PROOF_LOCK_SHA256=20f4129bd3723347ee49a6b6a5126fa113d511ab6d4362dd2a569dc9badf2ba7
+CQ_TOUGH_LOCK_SHA256=dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc
 CQ_RUST_TOOLCHAIN_BIN=/usr/local/rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin
 CQ_NATIVE_PATH=$CQ_RUST_TOOLCHAIN_BIN:/opt/codiquary/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 CQ_LIBCLANG_PATH=/opt/codiquary/lib/libclang.so
@@ -4884,9 +4920,9 @@ PY_IMAGE
         test -x "$CQ_RUST_TOOLCHAIN_BIN/$tool"
       done
       printf "%s  %s\n" \
-        1d69534c34fc55d999c7cac409c5b44d2f036e6612e37a3021eb6f3d01cf57f4 \
+        20f4129bd3723347ee49a6b6a5126fa113d511ab6d4362dd2a569dc9badf2ba7 \
         /repo/proofs/exact-target-tough/Cargo.lock \
-        12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+        dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
         /repo/proofs/exact-target-tough/locks/tough-workspace.Cargo.lock \
         | sha256sum -c -
       if touch /codiquary-root-write-probe 2>/dev/null; then
@@ -8163,9 +8199,9 @@ cq_linux_run /bin/bash -c '
   cp /repo/proofs/exact-target-tough/locks/tough-workspace.Cargo.lock \
     /repo/proofs/exact-target-tough/.work/tough/Cargo.lock
   printf "%s  %s\n" \
-    1d69534c34fc55d999c7cac409c5b44d2f036e6612e37a3021eb6f3d01cf57f4 \
+    20f4129bd3723347ee49a6b6a5126fa113d511ab6d4362dd2a569dc9badf2ba7 \
     /repo/proofs/exact-target-tough/Cargo.lock \
-    12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+    dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
     /repo/proofs/exact-target-tough/.work/tough/Cargo.lock \
     | sha256sum -c -
   "$CARGO" metadata \
@@ -8376,7 +8412,7 @@ if cq_linux_run /bin/bash -c '
   sha256sum /repo/proofs/exact-target-tough/.work/tough/.codiquary-prepared-tree \
     >/phase/output/red-prepared-tree.sha256
   printf "%s  %s\n" \
-    12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+    dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
     /repo/proofs/exact-target-tough/.work/tough/Cargo.lock \
     | sha256sum -c -
   if "$CARGO" test \
@@ -8424,7 +8460,7 @@ cq_linux_run /bin/bash -c '
   sha256sum /repo/proofs/exact-target-tough/.work/tough/.codiquary-prepared-tree \
     >/phase/output/green-prepared-tree.sha256
   printf "%s  %s\n" \
-    12c719f55434cde51602fc3c9da6145d509fac93831c80d529f5f8b33930b5fb \
+    dec9e87d755121a7b8bffe1bd41576833d4315e17c4f1225ca35f769a17d9cdc \
     /repo/proofs/exact-target-tough/.work/tough/Cargo.lock \
     | sha256sum -c -
   "$CARGO" test \

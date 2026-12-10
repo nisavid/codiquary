@@ -1,8 +1,12 @@
 # Disposable exact-target Tough proof
 
-This unpublished nested package contains the frozen dependency checkpoint and
-fixture author for the experimental `exact-target-v1` investigation. It uses
-the reviewed offline executor to generate public, synthetic inputs.
+This unpublished nested package contains the dependency checkpoint and
+fixture author for the experimental `exact-target-v1` investigation. Its locks
+were renewed on 2026-12-10 to move rustls from 0.23.45 to 0.23.48, past four
+GitHub advisories against 0.23.45. The renewed checkpoint must be reviewed and
+frozen before any compilation, and the security-boundary review over the
+renewed locks is owed before dependent replay. It uses the reviewed offline
+executor to generate public, synthetic inputs.
 
 The current corpus is under
 [`fixtures/conformance/exact-target-v1/`](../../fixtures/conformance/exact-target-v1/).

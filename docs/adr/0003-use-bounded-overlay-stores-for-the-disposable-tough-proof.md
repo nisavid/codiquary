@@ -150,8 +150,11 @@ protocol before dependent use.
 
 This correction retains the public Rust proof test at SHA-256
 `b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
-and retains the phase command at SHA-256
-`2e6a5a6a9fbd0197e8983a0c889251badb3b27669eb5b9c5655fd989fdffedbc`.
+and fixes the phase command at SHA-256
+`b0294386ccb284fa351bc12c58cb4fcff5b997cb97f709b75aeea5087e819de1`.
+The dependency checkpoint renewal of 2026-12-10 changed one line of that
+block, the workspace lock digest it checks; the rest of the block is
+unchanged.
 Relative to its parent, the Rust error helper changes from full-chain traversal
 to one immediate `source()` step. This source correction performs no Rust
 execution and therefore establishes no emitted diagnostic. The proposal also
