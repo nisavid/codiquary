@@ -165,14 +165,20 @@ cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
   -p "$CQ_PACKAGE" --precise "$CQ_VERSION" --config net.offline=false
 ```
 
-Everything after the lock commands runs unchanged. A targeted update moves
-the named package and whatever Cargo must move with it, and it can re-resolve
-other entries or dependency edges. Diff each lock against the previous
-checkpoint, account for every changed entry (version, checksum, or dependency
-edge) before the freeze, and stop on any change that cannot be explained. The
-update does not re-establish the yank status of the entries it leaves
-unchanged; record that limit with the renewal, in the pull request and the
-checkpoint freeze. The renewal of 2026-12-10 moved rustls from 0.23.45 to
+Everything after the lock commands runs unchanged in that block. A targeted
+update moves the named package and whatever Cargo must move with it, and it
+can re-resolve other entries or dependency edges. Diff each lock against the
+previous checkpoint, account for every changed entry (version, checksum, or
+dependency edge) before the freeze, and stop on any change that cannot be
+explained. The update does not re-establish the yank status of the entries it
+leaves unchanged; record that limit with the renewal, in the pull request and
+the checkpoint freeze. A renewal also re-derives this guide's pins: replace
+every literal of both old lock digests in this guide with the SHA-256 of the
+new committed lock bytes, then recompute the phase command's SHA-256 (its
+block checks the workspace lock digest) and update it where this guide states
+it and in ADR 0003. Confirm that the controller block's hash did not move and
+that neither old lock digest nor the old phase-command hash occurs anywhere
+in the tree. The renewal of 2026-12-10 moved rustls from 0.23.45 to
 0.23.48 in both locks, past four GitHub advisories against 0.23.45. In the
 workspace lock it also re-pointed the getrandom dependency of tempfile 3.27.0
 from 0.4.3 to 0.3.4; both versions were already locked. A worker ran it on the
