@@ -3814,7 +3814,7 @@ online `cargo fetch --locked` actions, one per unchanged lock and without
 `--target`, so Cargo requests all target dependencies. The unchanged normalizer
 requires both locks' complete registry package union. This replaces, and does
 not rely on, any existing ignored `.work/tough` tree. Set the two tool paths to
-direct Rust 1.98.1 binaries; this procedure installs no host package or toolchain.
+direct Rust 1.98.1 binaries; this step installs no host package or toolchain.
 
 The `.codiquary-prepared-tree` file is the dependency-checkpoint source listing
 created before this block installs the reviewed workspace lock. Its `Cargo.lock`
