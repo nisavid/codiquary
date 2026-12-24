@@ -1,8 +1,6 @@
-name: Conventional commit compliance
+name: Conventional commit compliance (main)
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -15,7 +13,7 @@ permissions:
 
 jobs:
   conventional-commits:
-    name: Conventional commit compliance
+    name: Conventional commit compliance on main
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -31,7 +29,7 @@ jobs:
           command: check
 
   required:
-    name: Conventional commits gate
+    name: Conventional commits gate on main
     needs: [conventional-commits]
     if: ${{ always() }}
     runs-on: ubuntu-latest

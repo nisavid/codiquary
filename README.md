@@ -87,9 +87,11 @@ Cargo configuration are committed; a vendored source tree is needed only when
 actual dependencies are introduced. A successful test run currently reports
 zero tests and proves that the placeholder test harness builds and runs.
 
-The [Rust build workflow](.github/workflows/rust-build.yml) builds and runs that
-harness natively on Linux x86_64 GNU and macOS Apple Silicon, recording the
-actual compiler and runner versions. These are build checks, not minimum-OS
+The [pull-request CI workflow](.github/workflows/pull-request-ci.yml) builds
+and runs that harness natively on Linux x86_64 GNU and macOS Apple Silicon for
+pull requests, and the [Rust build workflow](.github/workflows/rust-build.yml)
+does the same on `main`, each recording the actual compiler and runner
+versions. These are build checks, not minimum-OS
 qualification, reproducible-genesis evidence, or an authenticated release.
 
 Prepare the Python tooling environment described in
