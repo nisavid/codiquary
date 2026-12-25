@@ -28,11 +28,11 @@ RUN cd /tmp/codiquary-executor && \
     python3 -I -c 'import json, pathlib; x = json.loads(pathlib.Path("rust-dist/components.json").read_text()); expected = {("clippy-preview", "clippy-1.98.1-x86_64-unknown-linux-gnu.tar.xz", "e167f333be24e1d5eea56ea563c7def0aa0bd613f5ce3445976c93b0288799d1"), ("rustfmt-preview", "rustfmt-1.98.1-x86_64-unknown-linux-gnu.tar.xz", "b29a1addcbf2aa8f5785075605700e63cbe131b08c8334b50c09cfca8bbc51dc")}; exec("""if {(e["package"], e["file"], e["sha256"]) for e in x} != expected:\n    raise SystemExit("Rust component set mismatch")\nif not all(e["target"] == "x86_64-unknown-linux-gnu" for e in x):\n    raise SystemExit("Rust component target mismatch")""")' && \
     count=0 && \
     while IFS=$'\t' read -r archive package version architecture; do \
-      test -n "$archive" && test -n "$package" && test -n "$version" && test -n "$architecture"; \
-      test "$(dpkg-deb --field "debs/$archive" Package)" = "$package"; \
-      test "$(dpkg-deb --field "debs/$archive" Version)" = "$version"; \
-      test "$(dpkg-deb --field "debs/$archive" Architecture)" = "$architecture"; \
-      count=$((count + 1)); \
+      test -n "$archive" && test -n "$package" && test -n "$version" && test -n "$architecture" && \
+      test "$(dpkg-deb --field "debs/$archive" Package)" = "$package" && \
+      test "$(dpkg-deb --field "debs/$archive" Version)" = "$version" && \
+      test "$(dpkg-deb --field "debs/$archive" Architecture)" = "$architecture" && \
+      count=$((count + 1)) || exit 1; \
     done < deb-packages.tsv && \
     test "$count" -eq 19
 
@@ -40,7 +40,7 @@ RUN cd /tmp/codiquary-executor/inputs && \
     mapfile -t archives < <(awk -F '\t' '{print "/tmp/codiquary-executor/inputs/debs/" $1}' deb-packages.tsv) && \
     test "${#archives[@]}" -eq 19 && \
     for archive in "${archives[@]}"; do \
-      install -m 0644 "$archive" /var/cache/apt/archives/; \
+      install -m 0644 "$archive" /var/cache/apt/archives/ || exit 1; \
     done && \
     (cd /var/cache/apt/archives && \
       sha256sum --check /tmp/codiquary-executor/inputs/debs.sha256) && \
@@ -67,11 +67,11 @@ RUN cd /tmp/codiquary-executor/inputs/rust-dist && \
     for component in \
       clippy-1.98.1-x86_64-unknown-linux-gnu \
       rustfmt-1.98.1-x86_64-unknown-linux-gnu; do \
-      tar --extract --xz --file "$component.tar.xz"; \
+      tar --extract --xz --file "$component.tar.xz" && \
       "./$component/install.sh" \
         --prefix=/usr/local/rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu \
-        --disable-ldconfig; \
-      rm -rf "$component"; \
+        --disable-ldconfig && \
+      rm -rf "$component" || exit 1; \
     done && \
     test "$(grep -Fxc clippy-preview "$rustlib/components")" -eq 1 && \
     test "$(grep -Fxc rustfmt-preview "$rustlib/components")" -eq 1 && \
@@ -116,8 +116,8 @@ RUN cd /tmp/codiquary-executor/inputs/rust-dist && \
     test "$(stat -c '%a' "$toolchain_prefix/share/doc/rustfmt/README.md")" = 644 && \
     test "$("$toolchain_bin/rustc" --print sysroot)" = "$toolchain_prefix" && \
     for tool in cargo rustc rustdoc rustfmt cargo-fmt clippy-driver cargo-clippy; do \
-      test -f "$toolchain_bin/$tool"; \
-      test -x "$toolchain_bin/$tool"; \
+      test -f "$toolchain_bin/$tool" && \
+      test -x "$toolchain_bin/$tool" || exit 1; \
     done && \
     test "$("$toolchain_bin/rustc" --version | awk '{print $2}')" = 1.98.1 && \
     "$toolchain_bin/cargo" --version | grep -E '^cargo 1\.98\.1 \(' && \
