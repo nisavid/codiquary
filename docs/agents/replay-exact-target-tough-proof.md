@@ -8596,8 +8596,8 @@ cq_linux_run /bin/bash -c '
 '
 grep -Fx 'test exact_match_reaches_observation_helper_once ... ok' \
   "$CQ_PHASE_STATE_ROOT/exact-match-green/output/exact-match-green.log"
-! grep -Fq 'EXACT_TARGET_BEHAVIOR_RED:' \
-  "$CQ_PHASE_STATE_ROOT/exact-match-green/output/exact-match-green.log"
+test "$(grep -Fc 'EXACT_TARGET_BEHAVIOR_RED:' \
+  "$CQ_PHASE_STATE_ROOT/exact-match-green/output/exact-match-green.log")" -eq 0
 ```
 
 Pipeline failure stops the shell. Add no hostile case in this slice. The
