@@ -390,8 +390,12 @@ PY
 
 The feature receipt is the exact `-p tough` feature graph. The reachability
 receipt retains normal, build, and development edges without deduplication. The
-coordinate and derived JSON receipts identify every reachable package and every
-reachable Cargo build-script or proc-macro target. Workspace metadata and
+coordinate and derived JSON receipts identify every package reachable from the
+`-p tough` selection and every Cargo build-script or proc-macro target of
+those packages. They do not cover a package that only the proof root reaches.
+The proof root resolves against its own lock and has direct dependencies of
+its own, and only the `proof-metadata` and `proof-features` receipts record
+its graph. Workspace metadata and
 workspace-wide feature trees remain separate resolution evidence and cannot
 substitute for those selected-package receipts.
 
@@ -413,8 +417,13 @@ Require exactly Tough 0.24.0 from the prepared local path, Sequoia OpenPGP
 2.4.1 with `crypto-openssl` and no other Sequoia crypto backend, one
 `openssl-sys` path to one exact `openssl-src` version, no unexpected source or
 platform-specific graph change, and a complete build-script/proc-macro and
-license inventory. A missing, yanked, unavailable, unexpected, or unreviewed
-input stops the work; do not substitute it.
+license inventory. The derived inventory is complete only for the `-p tough`
+selection. For each observer and target, the freeze review therefore compares
+the `proof-metadata` and `proof-features` receipts with that inventory and
+records every package reachable only from the proof root, with its license and
+each of its build-script and proc-macro targets. The inventory requirement is
+met only with that record. A missing, yanked, unavailable, unexpected, or
+unreviewed input stops the work; do not substitute it.
 
 The local OpenSSL executable and `pkg-config` result do not satisfy this gate.
 The vendored Cargo graph must select OpenSSL 3.5 or newer, and later runtime
