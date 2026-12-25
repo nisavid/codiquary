@@ -46,8 +46,12 @@ The Sequoia archive comes from
 Acquisition is a separate coordinator-owned step. It may use the network;
 source preparation and final replay may not.
 
-Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash`, `git`, `patch`, `tar`, `sha256sum`,
-and `sha512sum`. Execution also requires declared C and C++ compilers, linker,
+Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash` 4 or newer, `git`,
+`patch`, `tar`, `sha256sum`, and `sha512sum`. `prepare-sources.sh` uses
+`mapfile`, a bash 4 builtin, and each host step runs the script with the
+`bash` that comes first on `PATH`. The system bash on the GitHub-hosted macOS
+runner images is 3.2.57, so the hosted run needs a newer bash first on `PATH`.
+Execution also requires declared C and C++ compilers, linker,
 archiver, indexer, CMake and its generator, make, Perl, libclang, and the
 platform SDK. Use a fresh, task-owned Cargo home for each acquisition or
 execution phase. Do not expose credential-bearing environment values in
