@@ -465,13 +465,22 @@ option](https://docs.podman.io/en/v6.1.0/markdown/podman.1.html)
 selects the conmon binary instead of the configured default. Each fresh
 controller state contains explicit empty `containers.conf` and `mounts.conf`
 files under its read-only configuration root plus a task-owned empty hooks
-directory. The controller requires rootless Podman, selects both files through
-its scrubbed environment, passes the empty directory through global
-`--hooks-dir`, and verifies the files and hook-directory closure before and
-after every action. The user `mounts.conf` therefore overrides ambient system
-mount defaults, `CONTAINERS_CONF` prevents ambient container defaults from
-contributing another mount, and Podman never discovers hooks from a built-in
-host directory. When an action consumes a reviewed external input, the
+directory. The controller requires rootless Podman, selects the empty
+`containers.conf` through `CONTAINERS_CONF` in its scrubbed environment, passes
+the empty directory through global `--hooks-dir`, and verifies both files and
+hook-directory closure before and after every action. Rootless Podman 6.1.0
+does not read the `mounts.conf` under that configuration root. It looks for its
+user file at `.config/containers/mounts.conf` under `HOME`, which the
+controller sets to the state's `home` directory, and the controller neither
+creates nor checks a file at that path. Without that file, Podman uses the
+first of `/etc/containers/mounts.conf` and
+`/usr/share/containers/mounts.conf` that exists, so those two system files
+remain ambient host inputs. Executor admission refuses a mount that either
+file adds, because its mount set is closed; the acquisition and construction
+containers have no check that does. `CONTAINERS_CONF` prevents ambient
+container defaults from contributing another mount, and Podman never discovers
+hooks from a built-in host directory. When an action consumes a reviewed
+external input, the
 controller also hashes that input before and after the call and records both
 checks. Podman's version receipt uses the same scrubbed environment,
 task-owned state, storage configuration, runtime selection, configuration
