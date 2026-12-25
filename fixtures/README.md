@@ -8,8 +8,11 @@ six-field selection, and expected observations.
 [`manifest.json`](conformance/exact-target-v1/manifest.json) binds the fixture
 generation revision, source and patch identities, input checksums, fixed
 verification instant, and expected results. `inputs.sha512` projects those input
-checksums for independent byte verification. The author lives in
-[`proofs/exact-target-tough/`](../proofs/exact-target-tough/).
+checksums for independent byte verification. The generation revision predates
+the proof procedure as it stands in this tree, so the corpus is not a product
+of that procedure, and its standing is not established here. The author lives
+in [`proofs/exact-target-tough/`](../proofs/exact-target-tough/), whose README
+states what Git and the manifest establish about that revision.
 
 The public output passed static inspection. Signature authentication and
 observed request, helper, and allocation behavior still require the executable
