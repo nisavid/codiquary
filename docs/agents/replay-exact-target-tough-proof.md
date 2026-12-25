@@ -3862,10 +3862,12 @@ CQ_RUSTC_BIN=${CQ_RUSTC_BIN:?set the direct rustc 1.98.1 executable}
   "$CQ_CARGO_ACQUISITION_ROOT" != *$'\n'* ]]
 [[ "$CQ_CARGO_BIN" = /* && "$CQ_CARGO_BIN" != *$'\n'* && \
   "$CQ_RUSTC_BIN" = /* && "$CQ_RUSTC_BIN" != *$'\n'* ]]
-test -f "$CQ_CARGO_BIN" && test ! -L "$CQ_CARGO_BIN" \
-  && test -x "$CQ_CARGO_BIN"
-test -f "$CQ_RUSTC_BIN" && test ! -L "$CQ_RUSTC_BIN" \
-  && test -x "$CQ_RUSTC_BIN"
+test -f "$CQ_CARGO_BIN"
+test ! -L "$CQ_CARGO_BIN"
+test -x "$CQ_CARGO_BIN"
+test -f "$CQ_RUSTC_BIN"
+test ! -L "$CQ_RUSTC_BIN"
+test -x "$CQ_RUSTC_BIN"
 CQ_CARGO_ACQUISITION_PARENT=$(dirname "$CQ_CARGO_ACQUISITION_ROOT")
 test -d "$CQ_CARGO_ACQUISITION_PARENT" \
   && test ! -L "$CQ_CARGO_ACQUISITION_PARENT"
