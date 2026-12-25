@@ -4589,6 +4589,13 @@ status must use an `if` condition to observe it without changing their own
 
 ```sh
 cq_linux_run() (
+  local phase_input=none
+  if [[ "${1:-}" == --phase-stdin ]]; then
+    phase_input=caller
+    shift
+  else
+    exec < /dev/null || return 125
+  fi
   if [[ -z ${CQ_PHASE:-} ]]; then
     printf '%s\n' 'CQ_PHASE must name a receipt-safe phase' >&2
     return 125
@@ -4749,6 +4756,27 @@ PY_OWNERSHIP
     return 1
   }
 
+  # The start controller opens the FIFO for reading only after it publishes
+  # readiness, and that open blocks until the FIFO has a writer. Once the
+  # caller's endpoint is closed, keep supplying a momentary writer for as long
+  # as the wait on the controller lasts.
+  cq_linux_wait_start_controller() {
+    (
+      while :; do
+        if test -p "$start_stdin_fifo"; then
+          true <>"$start_stdin_fifo" || :
+        fi
+        /usr/bin/sleep 0.05 || :
+      done
+    ) > /dev/null 2>&1 &
+    local start_writer_pid=$!
+    wait "$start_controller_pid" 2>/dev/null || :
+    if [[ "$start_writer_pid" != "$start_controller_pid" ]]; then
+      kill -KILL "$start_writer_pid" 2>/dev/null || :
+      wait "$start_writer_pid" 2>/dev/null || :
+    fi
+  }
+
   cq_linux_cleanup_on_exit() {
     local prior_status=$1
     trap - EXIT
@@ -4757,7 +4785,7 @@ PY_OWNERSHIP
       start_stream_fd=
     fi
     if [[ "$start_controller_pid" =~ ^[1-9][0-9]*$ ]]; then
-      wait "$start_controller_pid" 2>/dev/null || :
+      cq_linux_wait_start_controller
       start_controller_pid=
     fi
     if [[ -n "$start_stdin_fifo" ]]; then
@@ -4782,7 +4810,7 @@ PY_OWNERSHIP
   trap 'cq_linux_cleanup_on_exit "$?"' EXIT
 
   local phase_command_stdin="$phase_boundary/phase-command-stdin.bin"
-  if [[ -t 0 ]]; then
+  if [[ "$phase_input" != caller || -t 0 ]]; then
     : > "$phase_command_stdin" || return 125
   else
     /usr/bin/python3 -c \
@@ -7479,7 +7507,7 @@ PY_START_CONTROLLER_IDENTITY
   if test "$held_gate_status" -ne 0; then
     exec {start_stream_fd}>&-
     start_stream_fd=
-    wait "$start_controller_pid" 2>/dev/null || :
+    cq_linux_wait_start_controller
     start_controller_pid=
     /usr/bin/rm -f "$start_stdin_fifo"
     start_stdin_fifo=
@@ -7740,13 +7768,17 @@ if {path.name for path in root.iterdir()} != state_names:
     raise SystemExit("phase state has an unexpected top-level entry")
 entries = []
 for state_name in sorted(state_names):
-    state_root = root / state_name
-    for path in [state_root, *state_root.rglob("*")]:
+    pending = [root / state_name]
+    while pending:
+        path = pending.pop()
         relative = path.relative_to(root).as_posix()
         mode = path.lstat().st_mode
         if stat.S_ISDIR(mode):
             entry = {"bytes": 0, "mode": f"{stat.S_IMODE(mode):04o}",
                      "path": relative, "sha256": None, "type": "directory"}
+            # os.listdir raises when a directory cannot be listed, so an
+            # unreadable directory fails the inventory instead of shortening it.
+            pending.extend(path / name for name in os.listdir(path))
         elif stat.S_ISREG(mode):
             digest = hashlib.sha256()
             with path.open("rb") as stream:
@@ -7925,14 +7957,27 @@ record on a controller-observed FIFO stream. The controller publishes the
 FIFO's recorded identity only after configuration, hooks, executable bytes,
 versions, inputs, and stream validator pass their final pre-reader checks. The
 parent holds a read-write endpoint, waits for that readiness record or the
-controller's terminal status, and closes and removes the FIFO on every branch;
-an early controller rejection therefore cannot strand a blocking writer. The
-preflight emits its completion marker and waits for one literal release record.
-Only a successful repeated observation allows the host to write that record;
-the controller requires the complete observed stream to equal the precomputed
-expected bytes. `cq_linux_run`
-preserves up to 4 MiB of finite caller input after the release record; terminal
-input is normalized to an empty phase input. The provenance check consumes
+controller's terminal status through at most 1,200 polls 0.05 seconds apart,
+and closes and removes the FIFO on every branch; an early controller rejection
+therefore cannot strand a blocking writer. The controller opens the FIFO for
+reading only after it publishes readiness, and that open blocks while the FIFO
+has no writer. On every branch that ends before the release record is written,
+the parent therefore closes its endpoint and then gives the FIFO a momentary
+writer every 0.05 seconds for as long as its wait on the controller lasts. The
+controller's reader can then open; it reaches end of file before any release
+record, so the phase command is not released. A FIFO that cannot be opened
+read-write is the exception: no writer can be supplied, and that wait is not
+bounded. The preflight emits its completion marker and waits for one literal
+release record. Only a successful repeated observation allows the host to
+write that record; the controller requires the complete observed stream to
+equal the precomputed expected bytes. `cq_linux_run` reads its caller's
+standard input only when its first argument is `--phase-stdin`. It then
+preserves up to 4 MiB of finite caller input after the release record;
+terminal input is normalized to an empty phase input. Without that argument it
+first replaces its own standard input with `/dev/null`, so that no command in
+the function inherits the caller's, and it records an empty phase input. A
+phase that declares no input therefore cannot consume a script that the
+calling shell is reading from standard input. The provenance check consumes
 exactly the first record, and the phase command then receives the preserved
 caller bytes or EOF. The preflight writes to the container's stdout only until
 its completion marker, then redirects the phase command's stdout and stderr
@@ -7983,7 +8028,7 @@ locked contents again inside the admitted network-denied executor:
 
 ```sh
 CQ_PHASE=cache-verification
-cq_linux_run /usr/bin/python3 - \
+cq_linux_run --phase-stdin /usr/bin/python3 - \
   /cargo \
   /repo/proofs/exact-target-tough/Cargo.lock \
   /repo/proofs/exact-target-tough/locks/tough-workspace.Cargo.lock \
