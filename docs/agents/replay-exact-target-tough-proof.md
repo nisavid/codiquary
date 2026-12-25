@@ -3248,20 +3248,33 @@ policy, package and checksum projections, and Rust component and checksum
 projections. They remain observations even when their bytes reproduce.
 Acquisition requires every reproducible source and fixed recipe
 digest to match its committed digest. It records generated-byte differences
-without treating historical equality as a prerequisite.
+without treating historical equality as a prerequisite. Construction does
+require equality: it accepts only a restoration root whose acquisition
+recorded the revision and guide SHA-256 at which construction runs, and it
+checks all 40 entries, generated observations included, against that
+revision's committed manifest.
 
 Freeze the complete restoration root without rewriting any receipt. Review the
 separate `base-archive/` blob set, deterministic archive, identity,
 `restoration-files.sha256`, every completed controller receipt,
 `input-classification.tsv`, and `input-diff.txt`. The base archive outputs do
 not change the 40-entry executor-input manifest or its 37 restored acquisition
-paths. A reproducible-source mismatch stops restoration. If only generated
-observations changed, review the new bytes and their derivation, then replace
-only those entries in
-`executor/inputs.sha256` and update the Containerfile's embedded input-manifest
-digest to the SHA-256 of the completed manifest. Renew every affected source
-focus before construction. Matching bytes still require this fresh receipt and
-review; equality does not turn the historical run into current evidence.
+paths. A reproducible-source mismatch stops restoration. A restoration root in
+which a generated observation differs from its committed digest is review
+evidence and cannot be a construction input. Review the new bytes and their
+derivation, replace only those entries in `executor/inputs.sha256`, update the
+Containerfile's embedded input-manifest digest to the SHA-256 of the completed
+manifest, and commit both. Renew every affected source focus, then repeat
+acquisition at the reviewed revision into a new restoration root. Construction
+proceeds only from a root whose generated observations all equal that
+revision's committed digests. `base/image-inspect.json` is the engine's raw
+inspection output: it includes the storage driver's name and paths under the
+acquisition store's root, so a repeated acquisition reproduces it only with
+the same storage driver and the same store path, which contains the storage
+owner. This procedure does not yet establish a sequence of acquisitions that
+converges on a manifest that construction accepts. Matching bytes still
+require this fresh receipt and review; equality does not turn the historical
+run into current evidence.
 
 Acquisition, construction, and execution are coordinator-owned phases. Call
 `cq_prepare_podman_state` once for each fresh acquisition, construction, and
