@@ -67,7 +67,11 @@ archive="$inputs/github-awslabs-tough/98d8eb8b2ce63515d9b4981c938ef6453c5b5771.t
 tmp=$(mktemp -d "$work_dir/.prepare.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -- "$tmp/unpacked"
-tar -xzf "$archive" -C "$tmp/unpacked"
+# The prepared-tree listing records each entry's mode, so the extracted modes
+# must depend on the archive alone: fix the umask, and decline the defaults by
+# which a superuser's tar restores archived permissions and ownership.
+umask 022
+tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$tmp/unpacked"
 
 mapfile -t roots < <(find "$tmp/unpacked" -mindepth 1 -maxdepth 1 -type d -print)
 [[ ${#roots[@]} -eq 1 ]] || fail "Tough archive must contain exactly one root directory"
