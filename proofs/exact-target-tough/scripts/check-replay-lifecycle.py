@@ -110,10 +110,10 @@ received_controller_sha256 = hashlib.sha256(controller.encode()).hexdigest()
 # reaches the behavioral no-pause environment assertion below instead of
 # stopping here.
 accepted_controllers = {
-    "68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f": (
+    "bcead61e91fbfc5ffd447b8d35befe39ce59b2019e62de4841f9ca43d26fe011": (
         "reviewed final controller block"
     ),
-    "5756862adb925705792fb37e1ccd2667e5c46921cd0022bcadf6af8b3645a010": (
+    "78918d9afcc2a7f986e49a457f659acb6ad35bbc17447ee378c371dd1df6946e": (
         "reviewed final controller block with its PODMAN_NO_PAUSE_PROCESS=1 "
         "line removed"
     ),
@@ -295,6 +295,9 @@ early_blocker_publication_target = '''else:
     with marker_path.open("xb") as stream:
         stream.write(marker_bytes)
     os.chmod(marker_path, 0o400)
+    if os.path.lexists(retired_path):
+        os.unlink(marker_path)
+        raise SystemExit("Podman store is already retired")
     with record_path.open("xb") as stream:
         stream.write(record_bytes)
     os.chmod(record_path, 0o400)
@@ -316,6 +319,9 @@ early_blocker_publication_synthetic = '''else:
     if os.environ.get("SYNTHETIC_EARLY_STATE_MARKER_MODE_FAILURE") == "1":
         raise SystemExit(74)
     os.chmod(marker_path, 0o400)
+    if os.path.lexists(retired_path):
+        os.unlink(marker_path)
+        raise SystemExit("Podman store is already retired")
     if os.environ.get("SYNTHETIC_EARLY_RECONCILIATION_RECORD_WRITE_FAILURE") == "1":
         with record_path.open("xb") as stream:
             stream.write(b"")
@@ -338,6 +344,32 @@ adaptations.append(
         "synthetic": "four environment-gated write/mode failures and one closed-evidence failure",
         "synthetic_sha256": hashlib.sha256(
             early_blocker_publication_synthetic.encode()
+        ).hexdigest(),
+    }
+)
+overlapping_retirement_target = (
+    '  [[ "$receipt_root" = /* && "$receipt_name" =~ ^[a-z0-9][a-z0-9-]*$ ]] \\\n'
+)
+if controller.count(overlapping_retirement_target) != 1:
+    fail("overlapping-retirement adaptation target changed")
+controller = controller.replace(
+    overlapping_retirement_target,
+    '  if test "${SYNTHETIC_OVERLAPPING_RETIREMENT:-0}" = 1; then\n'
+    '    cq_synthetic_overlapping_retirement || exit 118\n'
+    '  fi\n'
+    + overlapping_retirement_target,
+    1,
+)
+adaptations.append(
+    {
+        "occurrences": 1,
+        "production": "first statement after cq_retire_podman_state's ready check",
+        "synthetic": (
+            "an environment-gated call of the harness function that acts as an "
+            "overlapping retirement call"
+        ),
+        "synthetic_sha256": hashlib.sha256(
+            b"SYNTHETIC_OVERLAPPING_RETIREMENT=1"
         ).hexdigest(),
     }
 )
@@ -1024,7 +1056,7 @@ cq_prepare_retiring_store() {{
   cq_prepare_podman_state "$retiring_state" "$retiring_owner" acquisition -
   cq_record_podman_reconciliation_stop "$retiring_state" "$retiring_owner" \
     acquisition "$retiring_root" "$retiring_owner" "$retiring_reason" \
-    "$evidence" "$evidence_sha256"
+    "$evidence" "$evidence_sha256" -
   retiring_blocker="$retiring_root/$retiring_owner-reconciliation.json"
   cq_validate_podman_retirement_blocker "$retiring_state" "$retiring_owner" \
     acquisition "$retiring_blocker" "$retiring_reason"
@@ -1116,6 +1148,98 @@ for private_owner in private-admission-action private-admission-newline \
   /usr/bin/chmod -R u+rwX "$private_parent/$private_owner"
   /usr/bin/rm -rf -- "$private_parent/$private_owner"
   test ! -e "$private_parent/$private_owner"
+done
+
+# Overlapping retirement calls on one owner and store. The synthetic hook
+# after the ready check runs the first call's step, so the second call has
+# already passed that check when it meets the first call's work. The second
+# call must return 125, leave nothing of its own behind, and reach no podman
+# adapter call.
+cq_file_sha256() {{
+  test "$#" -eq 1
+  file_sha256=$(/usr/bin/sha256sum "$1") || return 1
+  printf '%s\n' "${{file_sha256%% *}}"
+}}
+overlap_root="$work/retirement-overlap-receipts"
+mkdir "$overlap_root"
+chmod 700 "$overlap_root"
+
+# The first call has published and authenticated its blocker. The second call
+# must leave that marker and record byte-identical.
+overlap_owner=retirement-overlap-blocker
+overlap_state="$private_parent/$overlap_owner/acquisition"
+overlap_marker="$overlap_state/store-retirement-reconciliation.json"
+overlap_record="$overlap_root/$overlap_owner-first-reconciliation.json"
+overlap_marker_sha256=
+overlap_record_sha256=
+cq_prepare_podman_state "$overlap_state" "$overlap_owner" acquisition -
+cq_synthetic_overlapping_retirement() {{
+  cq_record_podman_reconciliation_stop "$overlap_state" "$overlap_owner" \
+    acquisition "$overlap_root" "$overlap_owner-first" retirement-in-progress \
+    "$evidence" "$evidence_sha256" - || return 1
+  cq_validate_podman_retirement_blocker "$overlap_state" "$overlap_owner" \
+    acquisition "$overlap_record" retirement-in-progress || return 1
+  overlap_marker_sha256=$(cq_file_sha256 "$overlap_marker") || return 1
+  overlap_record_sha256=$(cq_file_sha256 "$overlap_record") || return 1
+}}
+overlap_calls_before=$(cq_count_adapter_calls)
+if SYNTHETIC_OVERLAPPING_RETIREMENT=1 cq_retire_podman_state \
+    "$overlap_state" "$overlap_owner" acquisition "$overlap_root" \
+    "$overlap_owner-second" "$evidence" "$evidence_sha256" \
+    >"$work/$overlap_owner.stdout" 2>"$work/$overlap_owner.stderr"; then
+  overlap_status=0
+else
+  overlap_status=$?
+fi
+printf '%s\t%s\n' "$overlap_owner" "$overlap_status" >> "$case_statuses"
+test "$overlap_status" -eq 125 || exit 119
+test -n "$overlap_marker_sha256" || exit 119
+test -n "$overlap_record_sha256" || exit 119
+test "$(cq_file_sha256 "$overlap_marker")" = "$overlap_marker_sha256" \
+  || exit 119
+test "$(cq_file_sha256 "$overlap_record")" = "$overlap_record_sha256" \
+  || exit 119
+test "$(/usr/bin/stat -c '%a' "$overlap_marker")" = 400 || exit 119
+test "$(/usr/bin/stat -c '%a' "$overlap_record")" = 400 || exit 119
+test ! -e "$overlap_root/$overlap_owner-second-reconciliation.json" || exit 119
+test ! -e "$overlap_root/storage-retirement" || exit 119
+test "$(cq_count_adapter_calls)" -eq "$overlap_calls_before" || exit 119
+cq_expect_status 0 "$overlap_owner-first-authentication" \
+  cq_validate_podman_retirement_blocker "$overlap_state" "$overlap_owner" \
+    acquisition "$overlap_record" retirement-in-progress
+
+# The first call has completed: its retired marker is in place and its
+# state-local blocker is gone. Like private-admission-retired-state, the case
+# stands an empty retired marker in for that completed retirement. The second
+# call must leave no blocker behind.
+late_owner=retirement-overlap-completed
+late_state="$private_parent/$late_owner/acquisition"
+cq_prepare_podman_state "$late_state" "$late_owner" acquisition -
+cq_synthetic_overlapping_retirement() {{
+  : > "$late_state/store-retired.json" || return 1
+}}
+late_calls_before=$(cq_count_adapter_calls)
+if SYNTHETIC_OVERLAPPING_RETIREMENT=1 cq_retire_podman_state \
+    "$late_state" "$late_owner" acquisition "$overlap_root" \
+    "$late_owner" "$evidence" "$evidence_sha256" \
+    >"$work/$late_owner.stdout" 2>"$work/$late_owner.stderr"; then
+  late_status=0
+else
+  late_status=$?
+fi
+printf '%s\t%s\n' "$late_owner" "$late_status" >> "$case_statuses"
+test "$late_status" -eq 125 || exit 120
+test ! -e "$late_state/store-retirement-reconciliation.json" || exit 120
+test -f "$late_state/store-retired.json" || exit 120
+test ! -s "$late_state/store-retired.json" || exit 120
+test ! -e "$overlap_root/$late_owner-reconciliation.json" || exit 120
+test ! -e "$overlap_root/storage-retirement" || exit 120
+test "$(cq_count_adapter_calls)" -eq "$late_calls_before" || exit 120
+
+for overlap_cleanup in "$overlap_owner" "$late_owner"; do
+  /usr/bin/chmod -R u+rwX "$private_parent/$overlap_cleanup"
+  /usr/bin/rm -rf -- "$private_parent/$overlap_cleanup"
+  test ! -e "$private_parent/$overlap_cleanup"
 done
 
 final_removal_owner=final-blocker-removal-failure
@@ -2560,7 +2684,7 @@ mutation_controls = [
         "unsafe-destination-missing-stop",
         'cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
         '        "$state" "$receipt_name" receipt-destination-inside-reset-target \\\n'
-        '        "$evidence" "$evidence_sha256" || return 125',
+        '        "$evidence" "$evidence_sha256" - || return 125',
         ':',
         97,
     ),
@@ -2672,7 +2796,7 @@ mutation_controls = [
         "retirement-blocker-publication-after-evidence-copy",
         '  cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
         '    "$receipt_root" "$receipt_name" retirement-in-progress \\\n'
-        '    "$evidence" "$evidence_sha256" || return 125\n'
+        '    "$evidence" "$evidence_sha256" - || return 125\n'
         '  cq_validate_podman_retirement_blocker \\\n'
         '    "$state" "$owner" "$store" "$initial_stop_record" \\\n'
         '    retirement-in-progress || return 125\n',
@@ -2684,7 +2808,7 @@ mutation_controls = [
                 '  CQ_CONTROLLER_CURRENT_STAGE=preflight\n',
                 '  cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \\\n'
                 '    "$receipt_root" "$receipt_name" retirement-in-progress \\\n'
-                '    "$evidence" "$evidence_sha256" || return 125\n'
+                '    "$evidence" "$evidence_sha256" - || return 125\n'
                 '  cq_validate_podman_retirement_blocker \\\n'
                 '    "$state" "$owner" "$store" "$initial_stop_record" \\\n'
                 '    retirement-in-progress || return 125\n'
@@ -2723,6 +2847,24 @@ mutation_controls = [
         '        retirement-in-progress || return 125\n',
         '      :\n',
         116,
+    ),
+    run_mutation_control(
+        "retirement-blocker-create-only-removed",
+        '    with marker_path.open("xb") as stream:\n'
+        '        stream.write(marker_bytes)\n',
+        '    if marker_path.exists():\n'
+        '        os.chmod(marker_path, 0o600)\n'
+        '    with marker_path.open("wb") as stream:\n'
+        '        stream.write(marker_bytes)\n',
+        119,
+    ),
+    run_mutation_control(
+        "retired-store-recheck-removed",
+        '    if os.path.lexists(retired_path):\n'
+        '        os.unlink(marker_path)\n'
+        '        raise SystemExit("Podman store is already retired")\n',
+        '',
+        120,
     ),
 ]
 
@@ -2839,13 +2981,18 @@ retirement_contract_correspondence = [
             controls_by_label[
                 "private-reset-blocker-authentication-admission-removed"
             ],
+            controls_by_label["retirement-blocker-create-only-removed"],
+            controls_by_label["retired-store-recheck-removed"],
         ],
         "controller_predicate_or_transition": (
             "cq_validate_podman_state_record retiring guard, public ready "
             "controller rejection, and the private retirement-reset "
             "admission: only system reset --force, an absolute newline-free "
             "blocker path, a retiring state record, and an authenticated "
-            "retirement-in-progress blocker"
+            "retirement-in-progress blocker; for a retirement call that "
+            "overlaps another after its own ready check, the create-only "
+            "first publication of cq_record_podman_reconciliation_stop and "
+            "its retired-marker check under the new marker"
         ),
         "lifecycle_cases": [
             "retirement-record-write-failure",
@@ -2856,6 +3003,8 @@ retirement_contract_correspondence = [
             "private-admission-fabricated-blocker",
             "private-admission-wrong-reason",
             "private-admission-early-publication",
+            "retirement-overlap-blocker",
+            "retirement-overlap-completed",
         ],
         "observed_outcomes": observed_statuses(
             "retirement-record-write-failure",
@@ -2871,6 +3020,9 @@ retirement_contract_correspondence = [
             "private-admission-wrong-reason",
             "private-admission-early-publication-setup",
             "private-admission-early-publication",
+            "retirement-overlap-blocker",
+            "retirement-overlap-blocker-first-authentication",
+            "retirement-overlap-completed",
         ),
         "row_id": "retiring",
     },

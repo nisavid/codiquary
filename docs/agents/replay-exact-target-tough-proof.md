@@ -224,7 +224,7 @@ that the controller block did not change. It is the fenced `sh` block whose
 first line begins with `CQ_PODMAN_SHA256`. Its SHA-256 is taken over the bytes
 from the start of that first line up to, but not including, the newline that
 ends the block's last line, and must still equal
-`68e5f8de47b6347456ecdbcd31d95102fb16c402b2f6d2300270c729ded57c5f`, the
+`bcead61e91fbfc5ffd447b8d35befe39ce59b2019e62de4841f9ca43d26fe011`, the
 reviewed final controller hash in
 `proofs/exact-target-tough/scripts/check-replay-lifecycle.py`. That span
 differs from the phase command's only by that final newline. Also confirm
@@ -1717,12 +1717,13 @@ cq_retirement_reset_controller() {
 }
 
 cq_record_podman_reconciliation_stop() {
-  test "$#" -eq 8 || return 125
+  test "$#" -eq 9 || return 125
   local state=$1 owner=$2 store=$3 retirement_root=$4
   local receipt_name=$5 reason=$6 evidence=$7 evidence_sha256=$8
+  local owned_record=$9
   /usr/bin/python3 - "$retirement_root/$receipt_name-reconciliation.json" \
     "$state/store-retirement-reconciliation.json" "$state" "$owner" \
-    "$store" "$reason" "$evidence" "$evidence_sha256" \
+    "$store" "$reason" "$evidence" "$evidence_sha256" "$owned_record" \
     <<'PY_STORAGE_RECONCILIATION_STOP'
 import hashlib
 import json
@@ -1731,9 +1732,13 @@ from pathlib import Path
 import stat
 import sys
 
-record_path, marker_path, state, owner, store, reason, evidence, expected = sys.argv[1:]
+(
+    record_path, marker_path, state, owner, store, reason, evidence, expected,
+    owned_record,
+) = sys.argv[1:]
 record_path = Path(record_path)
 marker_path = Path(marker_path)
+retired_path = Path(state) / "store-retired.json"
 record = {
     "controller_stage": "not-started",
     "controller_status": None,
@@ -1759,22 +1764,32 @@ marker = {
 }
 marker_bytes = (json.dumps(marker, indent=2, sort_keys=True) + "\n").encode()
 
-if marker_path.exists():
-    current_marker = json.loads(marker_path.read_text(encoding="utf-8"))
-    current_record_path = Path(str(current_marker.get("record")))
-    current_record = current_record_path.read_bytes()
-    current_metadata = current_record_path.lstat()
-    if (
-        not stat.S_ISREG(current_metadata.st_mode)
-        or current_record_path.is_symlink()
-        or current_record_path.resolve(strict=True) != current_record_path
-        or stat.S_IMODE(current_metadata.st_mode) != 0o400
-        or current_metadata.st_uid != os.getuid()
-        or current_marker.get("record_sha256")
-        != hashlib.sha256(current_record).hexdigest()
+if owned_record != "-":
+    owned_path = Path(owned_record)
+    owned = dict(record, reason="retirement-in-progress")
+    owned_bytes = (json.dumps(owned, indent=2, sort_keys=True) + "\n").encode()
+    owned_marker = dict(
+        marker,
+        record=str(owned_path),
+        record_sha256=hashlib.sha256(owned_bytes).hexdigest(),
+    )
+    owned_marker_bytes = (
+        json.dumps(owned_marker, indent=2, sort_keys=True) + "\n"
+    ).encode()
+    for path, content in (
+        (owned_path, owned_bytes), (marker_path, owned_marker_bytes),
     ):
-        raise SystemExit("existing Podman retirement blocker changed")
-    if record_path.exists():
+        metadata = path.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or path.is_symlink()
+            or path.resolve(strict=True) != path
+            or stat.S_IMODE(metadata.st_mode) != 0o400
+            or metadata.st_uid != os.getuid()
+            or path.read_bytes() != content
+        ):
+            raise SystemExit("existing Podman retirement blocker changed")
+    if record_path == owned_path:
         os.chmod(record_path, 0o600)
         record_path.write_bytes(record_bytes)
     else:
@@ -1790,6 +1805,9 @@ else:
     with marker_path.open("xb") as stream:
         stream.write(marker_bytes)
     os.chmod(marker_path, 0o400)
+    if os.path.lexists(retired_path):
+        os.unlink(marker_path)
+        raise SystemExit("Podman store is already retired")
     with record_path.open("xb") as stream:
         stream.write(record_bytes)
     os.chmod(record_path, 0o400)
@@ -1828,14 +1846,14 @@ cq_retire_podman_state() {
         || [[ "$receipt_root" = "$reset_root/"* ]]; then
       cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
         "$state" "$receipt_name" receipt-destination-inside-reset-target \
-        "$evidence" "$evidence_sha256" || return 125
+        "$evidence" "$evidence_sha256" - || return 125
       return 125
     fi
   done
   local initial_stop_record="$receipt_root/$receipt_name-reconciliation.json"
   cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
     "$receipt_root" "$receipt_name" retirement-in-progress \
-    "$evidence" "$evidence_sha256" || return 125
+    "$evidence" "$evidence_sha256" - || return 125
   cq_validate_podman_retirement_blocker \
     "$state" "$owner" "$store" "$initial_stop_record" \
     retirement-in-progress || return 125
@@ -1853,14 +1871,14 @@ cq_retire_podman_state() {
         || test "$(/usr/bin/stat -c '%a' "$retirement_root")" != 700; then
       cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
         "$receipt_root" "$receipt_name" retirement-destination-unsafe \
-        "$evidence" "$evidence_sha256" || return 125
+        "$evidence" "$evidence_sha256" "$initial_stop_record" || return 125
       return 125
     fi
   else
     if ! mkdir "$retirement_root" || ! chmod 700 "$retirement_root"; then
       cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
         "$receipt_root" "$receipt_name" retirement-destination-unavailable \
-        "$evidence" "$evidence_sha256" || return 125
+        "$evidence" "$evidence_sha256" "$initial_stop_record" || return 125
       return 125
     fi
   fi
@@ -1912,7 +1930,7 @@ PY_STORAGE_EVIDENCE_PREFLIGHT
   if test -n "$evidence_reason"; then
     cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
       "$retirement_root" "$receipt_name" "$evidence_reason" \
-      "$evidence" "$evidence_sha256" || return 125
+      "$evidence" "$evidence_sha256" "$initial_stop_record" || return 125
     return 125
   fi
 
@@ -1943,7 +1961,7 @@ PY_STORAGE_RETAIN_EVIDENCE
   else
     cq_record_podman_reconciliation_stop "$state" "$owner" "$store" \
       "$retirement_root" "$receipt_name" retained-evidence-copy-failed \
-      "$evidence" "$evidence_sha256" || return 125
+      "$evidence" "$evidence_sha256" "$initial_stop_record" || return 125
     return 125
   fi
 
