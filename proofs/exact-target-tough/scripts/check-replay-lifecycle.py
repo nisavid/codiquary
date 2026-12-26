@@ -187,7 +187,7 @@ from pathlib import Path
 import sys
 
 if "id-adapter" in Path(sys.argv[0]).name:
-    print(os.environ.get("SYNTHETIC_UID", "1000"))
+    print(os.environ.get("SYNTHETIC_UID", str(os.getuid())))
 else:
     print(Path(sys.argv[0]).name + " synthetic version")
 """,
@@ -555,7 +555,7 @@ test ! -e "$unsafe_owner_state"
 rmdir "$unsafe_owner_root"
 
 foreign_parent_state={shlex.quote(str(mapped_storage_parent / "foreign-parent" / "acquisition"))}
-if SYNTHETIC_UID=2000 cq_prepare_podman_state \
+if SYNTHETIC_UID={os.getuid() + 1} cq_prepare_podman_state \
     "$foreign_parent_state" foreign-parent acquisition -; then
   foreign_parent_status=0
 else
@@ -3312,8 +3312,9 @@ result = {
         "inventory-failure sets the store root to mode 000, conversion-failure "
         "creates a non-UTF-8 name under the root, and retained-removal and "
         "retained-mutation remove or rewrite the retained evidence copy",
-        "the id adapter, which reports SYNTHETIC_UID (default 1000); the "
-        "crun, conmon, and pasta adapters only print a synthetic version",
+        "the id adapter, which reports SYNTHETIC_UID (default: the invoking "
+        "user's UID); the crun, conmon, and pasta adapters only print a "
+        "synthetic version",
         "harness mutation controls, each identified by its label in "
         "mutation_controls: a control applies one or more exact-text "
         "replacements to a relocated copy of the harness, and a control run "
