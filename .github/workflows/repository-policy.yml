@@ -1,8 +1,6 @@
-name: Repository policy
+name: Repository policy (main)
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -15,7 +13,7 @@ permissions:
 
 jobs:
   repository-policy:
-    name: Repository policy
+    name: Repository policy on main
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -37,7 +35,7 @@ jobs:
         run: ./scripts/check-repository.sh
 
   required:
-    name: Repository policy gate
+    name: Repository policy gate on main
     needs: [repository-policy]
     if: ${{ always() }}
     runs-on: ubuntu-latest

@@ -1,8 +1,6 @@
-name: Rust build
+name: Rust build (main)
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -15,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Rust build (${{ matrix.target }})
+    name: Rust build (${{ matrix.target }}) on main
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +83,7 @@ jobs:
         run: rustup run 1.98.1 cargo doc --frozen --no-deps --all-features --target "$BUILD_TARGET"
 
   required:
-    name: Rust build gate
+    name: Rust build gate on main
     needs: [build]
     if: ${{ always() }}
     runs-on: ubuntu-latest

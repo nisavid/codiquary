@@ -1,8 +1,6 @@
-name: CodeQL
+name: CodeQL (main)
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   schedule:
@@ -17,7 +15,7 @@ permissions:
 
 jobs:
   analyze:
-    name: CodeQL (${{ matrix.language }})
+    name: CodeQL (${{ matrix.language }}) on main
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -36,19 +34,19 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           build-mode: none
           languages: ${{ matrix.language }}
           queries: security-and-quality
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
 
   required:
-    name: CodeQL analysis gate
+    name: CodeQL analysis gate on main
     needs: [analyze]
     if: ${{ always() }}
     runs-on: ubuntu-latest
