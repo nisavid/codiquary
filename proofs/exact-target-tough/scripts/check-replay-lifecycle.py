@@ -130,7 +130,7 @@ mapped_storage_parent.mkdir(parents=True, mode=0o700)
 controller, storage_parent_occurrences = replace_all(
     controller,
     "/var/tmp/codiquary-exact-target-tough",
-    str(mapped_storage_parent),
+    shlex.quote(str(mapped_storage_parent)),
     "explicit /var/tmp storage parent",
 )
 
