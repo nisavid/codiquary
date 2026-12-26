@@ -2192,9 +2192,11 @@ blocks retry until an independent reconciler settles it. SIGKILL, executor
 loss, kernel or host loss, and power loss remain outside in-process cleanup.
 The attached-start FIFO readiness receipt binds only the FIFO device and inode.
 The caller separately records the live Bash controller's PID, procfs starttime,
-owning UID, and executable before it releases the preflight gate. Later host
-observation and completion consume that process receipt and fail closed on a
-missing, malformed, changed, reused, or surviving identity.
+owning UID, and executable before it releases the preflight gate. The boundary
+manifest binds that process receipt by digest. No step in this revision reads
+the recorded identity back, so nothing yet rechecks it for change, reuse, or
+survival; that recheck is owed with the host observation and completion steps,
+which this revision does not contain.
 Use fresh controller, phase, boundary, and receipt state for the corrected
 replay, and renew every affected source, runtime, receipt, and review identity.
 
