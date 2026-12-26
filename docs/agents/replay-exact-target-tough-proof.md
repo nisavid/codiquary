@@ -64,7 +64,12 @@ inputs, but it must not build or run build scripts, proc macros, libraries,
 fixture authors, or tests.
 
 From the repository root, set fresh task-owned input, Cargo-cache, and evidence
-directories, then run:
+directories, and set `CQ_CHECKPOINT_BASE`. It names the clean reviewed commit
+this checkpoint resolves from, by full commit ID. Keep the input directory
+outside the checkout or under a path that Git ignores: it already holds the
+archives when the block tests for a clean tree. `CQ_REVISION` in later steps is
+a separate setting. In each of those steps it names the revision the step runs
+at, which holds the locks this checkpoint writes. Then run:
 
 ```sh
 set -euo pipefail
@@ -73,9 +78,11 @@ CQ_PROOF="$CQ_REPO/proofs/exact-target-tough"
 CQ_INPUTS=${CQ_INPUTS:?set CQ_INPUTS to the public-source directory}
 CQ_CARGO_HOME=${CQ_CARGO_HOME:?set CQ_CARGO_HOME to a fresh task-owned Cargo home}
 CQ_EVIDENCE=${CQ_EVIDENCE:?set CQ_EVIDENCE to a fresh task-owned output directory}
+CQ_CHECKPOINT_BASE=${CQ_CHECKPOINT_BASE:?set the commit this checkpoint resolves from}
 export CARGO_HOME=$CQ_CARGO_HOME
 
-test "$(git rev-parse HEAD)" = "$(git rev-parse --verify HEAD)"
+test "$(git rev-parse HEAD)" = "$CQ_CHECKPOINT_BASE"
+test -z "$(git status --porcelain=v1 --untracked-files=all)"
 (cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
 "$CQ_PROOF/scripts/prepare-sources.sh" \
   --dependency-checkpoint "$CQ_INPUTS" "$CQ_PROOF/.work/tough"
