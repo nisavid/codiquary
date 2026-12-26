@@ -8,17 +8,19 @@ only a reviewed proof revision and evidence bound to that revision.
 
 This procedure does not adopt a production dependency, qualify a platform,
 authorize a release, or grant installation or execution authority. It is
-currently incomplete: stop after the dependency checkpoint until the executor
-source/input bundle, built OCI identity, admission observations, and all
-evidence they affect have a clean renewed review. The final replay commands are
+currently incomplete. [Open weaknesses](#open-weaknesses) names the steps that
+must not run yet. Beyond those, stop after the dependency checkpoint until the
+executor source/input bundle, built OCI identity, admission observations, and
+all evidence they affect have a clean renewed review. The final replay commands are
 recorded now so later evidence cannot silently choose a different method, but
 they are not authorized to run against this foundation revision.
 
-The storage proposal selects native overlay with root and runroot under
-`/var/tmp`. The documented host compatibility inputs do not establish that
-rootless overlay works on the selected runtime. A maintainer-approved harmless
-admission must observe that behavior before any proof phase or current-executor
-rebinding. There is no VFS or fuse-overlayfs fallback.
+[ADR 0003](../adr/0003-use-bounded-overlay-stores-for-the-disposable-tough-proof.md)
+selects native overlay with root and runroot under `/var/tmp`. The documented
+host compatibility inputs do not establish that rootless overlay works on the
+selected runtime. A maintainer-approved harmless admission must observe that
+behavior before any proof phase or current-executor rebinding. There is no VFS
+or fuse-overlayfs fallback.
 
 The public Rust test is fixed at SHA-256
 `b091a58e3b790c0d88a8cbf2663551a8a15cc643a70009cdd3fd40f4087e9e43`,
@@ -28,6 +30,49 @@ and the phase command (the fenced `sh` block whose first line is
 Relative to its parent, the Rust error helper changes from traversing the full
 error chain to reading one immediate `source()` step. No Rust execution in this
 source correction establishes the emitted diagnostic.
+
+## Open weaknesses
+
+A security review confirmed the numbered weaknesses below. Each one listed here
+is still open. Repair each before the step it is listed under, and all of them
+before the proof's test is ever run. The numbers are fixed: they match the
+[owed-work comment](https://github.com/nisavid/codiquary/issues/26#issuecomment-8091922785),
+which gives the detail and lists the smaller repairs that are also owed, with
+their own deadlines.
+
+**Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
+section**, including a renewal and the hosted macOS confirmation, until these
+and every other repair that the comment lists before the checkpoint are made:
+
+- **(1)** The Cargo commands inherit the caller's environment, and Cargo reads
+  configuration from every directory above the checkout.
+- **(2), in part:** the checkpoint's own Python helper runs without isolated
+  mode (`-I`).
+
+**Do not call the container engine**, for any purpose, until these and every
+other repair that the comment lists before an engine call are made:
+
+- **(2)** Most Python helpers on the host run without isolated mode (`-I`). A
+  helper started from a directory that a container wrote to could import a file
+  planted there.
+- **(3)** The executor's seccomp profile allows namespace, mount, and tracing
+  calls. Replacing the profile needs its own ADR and the maintainer's answer
+  first.
+- **(4)** The acquisition and construction containers keep their default
+  capabilities and name no seccomp profile, and construction does not forbid new
+  privileges.
+- **(5)** The executor has no memory, CPU, disk, or time bound, and file sizes
+  are not checked before a step's output is hashed.
+- **(6)** The executor mounts the live checkout, so code in the container can
+  read ignored files and `.git`.
+- **Retirement gap**, which is not one of the numbered weaknesses: when two
+  retirement calls for one store overlap, the late call can create its marker
+  just after the other has finished. While that marker exists, a check fails
+  although the store is retired. A successor store whose preparation fails this
+  way stays unready, and if the late call is killed, the marker stays until it
+  is reconciled. All of this fails closed.
+
+A change that repairs an item removes it from this section.
 
 ## Public inputs and prerequisites
 
@@ -58,6 +103,9 @@ execution phase. Do not expose credential-bearing environment values in
 evidence.
 
 ## Dependency checkpoint
+
+Check [Open weaknesses](#open-weaknesses) before you run any block in this
+section.
 
 Only the coordinator runs this stage. It resolves and fetches public Cargo
 inputs, but it must not build or run build scripts, proc macros, libraries,

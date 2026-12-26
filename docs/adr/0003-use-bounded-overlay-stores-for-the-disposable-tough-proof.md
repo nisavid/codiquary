@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. This decision requires maintainer approval and a fresh harmless
-runtime admission before it can authorize proof execution.
+Accepted by the maintainer on 2026-12-26 (UTC). Acceptance does not authorize
+proof execution: that still requires a fresh harmless runtime admission. The
+text below is the proposal as accepted.
 
 ## Context
 
