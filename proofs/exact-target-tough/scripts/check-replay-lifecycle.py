@@ -2190,12 +2190,15 @@ os.chmod(record_path, 0o400)
 os.chmod(marker_path, 0o400)
 PY_NONINTEGER_ZERO
   cq_expect_status 1 "$zero_label" cq_storage_retirement_status \
-    "$terminal_record" "$terminal_owner" -
+    "$terminal_record" "$terminal_owner" "$terminal_successor"
   mv "$terminal_record.saved" "$terminal_record"
   mv "$terminal_marker.saved" "$terminal_marker"
   chmod 400 "$terminal_record" "$terminal_marker"
 }}
 
+cq_expect_status 0 terminal-successor-status-baseline \
+  cq_storage_retirement_status "$terminal_record" "$terminal_owner" \
+    "$terminal_successor"
 cq_assert_noninteger_zero terminal-controller-status-false \
   controller_status false
 cq_assert_noninteger_zero terminal-controller-status-float-zero \
