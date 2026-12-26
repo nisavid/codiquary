@@ -489,8 +489,15 @@ creates nor checks a file at that path. Without that file, Podman uses the
 first of `/etc/containers/mounts.conf` and
 `/usr/share/containers/mounts.conf` that exists, so those two system files
 remain ambient host inputs. Executor admission refuses a mount that either
-file adds, because its mount set is closed; the acquisition and construction
-containers have no check that does. `CONTAINERS_CONF` prevents ambient
+file adds at any destination other than `/etc/hostname`, `/etc/resolv.conf`,
+and `/run/.containerenv`. At those three runtime-state destinations it admits
+a bind of any regular file under the task's Podman root or runroot. By reading
+of the Podman 6.1.0 and container-libs `common/v0.69.1` sources, not by
+observation, Podman binds a `mounts.conf` entry from a copy that it makes
+under the container's run directory, which lies under the runroot, and such an
+entry can arrive at the first two of those destinations. The acquisition and
+construction containers have no check that refuses a mount either file adds.
+`CONTAINERS_CONF` prevents ambient
 container defaults from contributing another mount, and Podman never discovers
 hooks from a built-in host directory. When an action consumes a reviewed
 external input, the
@@ -2276,9 +2283,13 @@ reviewed commit and the SHA-256 of this guide at that commit. The command
 requires that exact clean source before it creates any output or controller
 state. It creates every child path; an existing root stops it.
 
-Only `CQ_ACQ` is mounted into the acquisition container. The proof
+The command that runs the acquisition container requests one bind mount,
+`CQ_ACQ` at `/out`. The proof
 checkout, public source archives, Cargo homes, controller state, controller
-receipts, and host home remain outside that mount. The controller prepares its
+receipts, and host home remain outside that mount. A system `mounts.conf` on
+the host can add mounts to this container, and nothing in acquisition observes
+or refuses them, as the controller description under Linux executor source and
+admission states. The controller prepares its
 closed configuration before the first OCI action. Anonymous registry
 acquisition publishes the original manifest, config, and five compressed layer
 blobs with one deterministic OCI archive and identity. Both acquisition and
@@ -4299,8 +4310,11 @@ from the lock-authenticated archive bytes; the resolution source tree supplies
 only Cargo's recorded completion marker. The inventory is a renewed-review
 input, not a self-approval receipt. Each phase receives six new task-owned
 writable directories for target, temporary, home, output, fixture, and
-prepared-source state. No writable directory crosses a phase boundary. No host
-home, credential, socket, device, or unrelated path is mounted.
+prepared-source state. No writable directory crosses a phase boundary. The
+executor's create command requests no mount of a host home, credential,
+socket, device, or unrelated path. Executor admission can still admit a system
+`mounts.conf` entry at a runtime-state file destination, as the controller
+description under Linux executor source and admission states.
 
 After the built OCI bundle and identity receive review, load that exact held
 archive into empty execution state without network access. This step does not
