@@ -4560,7 +4560,23 @@ the exact admitted source through the host mount table and requires the same
 mountinfo device, root, source, filesystem, and access. The reviewed image and
 task-owned Podman state control the image root; coordinator-selected paths
 control declared binds; the closed Podman root and runroot control task-state
-binds. Runtime pseudo-filesystems are accepted only at exact destinations and
+binds.
+
+As recorded at this revision, the image-root part of that check cannot pass.
+With the rootless native overlay store this procedure selects, the image root
+is an overlay mount that Podman makes in a mount namespace of its own. That
+mount is absent from the coordinator's mount table, which is the host mount
+table the check reads, so the projection for the image root cannot equal the
+container's record for `/`, and `cq_linux_run` returns `125` before the
+container starts, in every phase. This is read from this procedure's source,
+from the upstream source of Podman 6.1.0, container-libs at `common/v0.69.1`,
+and crun 1.29.1, and from the Linux kernel's source, for which this procedure
+pins no release; no run has observed it. The image-root admission must be
+derived again through the mount table of the namespace that owns the mount, as
+the `/dev/shm` admission is, and reviewed before a harmless admission is
+authorized; that admission must then observe the repaired projection.
+
+Runtime pseudo-filesystems are accepted only at exact destinations and
 access modes in the admitted OCI mount list. For this fixed read-only
 configuration, `/dev` must be a read-only tmpfs, while `/dev/shm` must be the
 read-only task-state bind with exactly the option multiplicities emitted by
@@ -7974,7 +7990,9 @@ security-submount set, matching
 post-start device/root/source/filesystem/access provenance, dropped
 capabilities, `NoNewPrivs`, empty route tables, and both `ENETUNREACH` results.
 A failure releases no fallback command; correct or replace the boundary and
-renew review.
+renew review. The block recorded at this revision cannot return zero under
+rootless overlay, because its image-root admission cannot pass; that limit and
+the repair it waits on are stated before the definition of `cq_linux_run`.
 
 The controller, image inspection, initialized-container inspection, retained
 OCI specification, effective-mount admission, preflight, status, and boundary
@@ -8402,8 +8420,11 @@ boundary, or evidence dependency invalidates every affected later gate.
    separately admitted runtime-state binds, pseudo-filesystems, masks, and
    read-only paths; stable initialized container and monitor process identities;
    the exact monitor pidfile and monitor-owned shared-memory source object;
-   controller-to-namespace source projections for the image root and ordinary
-   binds; a linked monitor-source/container-target projection for `/dev/shm`;
+   controller-to-namespace source projections for ordinary binds; a source
+   projection for the image root, which the admission recorded at this
+   revision cannot produce under rootless overlay and which waits on the
+   repair named before the definition of `cq_linux_run`; a linked
+   monitor-source/container-target projection for `/dev/shm`;
    and an exact post-start match on destinations, devices, roots, sources,
    filesystems, and access before the phase command is released. Also observe
    direct tool identities, empty
