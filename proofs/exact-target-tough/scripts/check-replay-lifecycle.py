@@ -73,9 +73,11 @@ if work.exists():
     fail(f"work directory must be new: {work}")
 work.mkdir(parents=True, mode=0o700)
 
-guide = guide_path.read_text(encoding="utf-8")
-if "\r" in guide:
+guide_bytes = guide_path.read_bytes()
+if b"\r" in guide_bytes:
     fail("guide must use LF line endings")
+guide = guide_bytes.decode("utf-8")
+guide_sha256 = hashlib.sha256(guide_bytes).hexdigest()
 lifecycle_start = guide.find("cq_linux_run() (")
 lifecycle_end = guide.find("\n```", lifecycle_start)
 if lifecycle_start < 0 or lifecycle_end < 0:
@@ -2477,7 +2479,7 @@ def run_mutation_control(
         )
     receipt: dict[str, object] = {
         "case_labels_preserved": True,
-        "guide_sha256": digest(guide_path),
+        "guide_sha256": guide_sha256,
         "label": label,
         "status": observed.returncode,
     }
@@ -3274,7 +3276,7 @@ result = {
     },
     "mutation_controls": mutation_controls,
     "common_case_evidence": common_case_evidence,
-    "guide_sha256": digest(guide_path),
+    "guide_sha256": guide_sha256,
     "process_identity_contract": "separate FIFO and live Bash PID/starttime/UID/exe receipts",
     "received_controller_sha256": received_controller_sha256,
     "retirement_contract_correspondence": retirement_contract_correspondence,
