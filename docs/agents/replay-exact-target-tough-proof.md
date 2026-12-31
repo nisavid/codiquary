@@ -40,15 +40,6 @@ before the proof's test is ever run. The numbers are fixed: they match the
 which gives the detail and lists the smaller repairs that are also owed, with
 their own deadlines.
 
-**Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
-section**, including a renewal and the hosted macOS confirmation, until these
-and every other repair that the comment lists before the checkpoint are made:
-
-- **(1)** The Cargo commands inherit the caller's environment, and Cargo reads
-  configuration from every directory above the checkout.
-- **(2), in part:** the checkpoint's own Python helper runs without isolated
-  mode (`-I`).
-
 **Do not call the container engine**, for any purpose, until these and every
 other repair that the comment lists before an engine call are made:
 
@@ -91,11 +82,14 @@ The Sequoia archive comes from
 Acquisition is a separate coordinator-owned step. It may use the network;
 source preparation and final replay may not.
 
-Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash` 4 or newer, `git`,
-`patch`, `tar`, `sha256sum`, and `sha512sum`. `prepare-sources.sh` uses
-`mapfile`, a bash 4 builtin, and each host step runs the script with the
-`bash` that comes first on `PATH`. The system bash on the GitHub-hosted macOS
-runner images is 3.2.57, so the hosted run needs a newer bash first on `PATH`.
+Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash` 4.1 or newer, `git`,
+`patch`, `tar`, `sha256sum`, and `sha512sum`. Before 4.1, bash does not apply
+`set -e` to a false `[[ … ]]`, so a failed check would not stop a block. The
+system bash on the GitHub-hosted macOS runner is 3.2.57, so run the hosted
+block with a newer one. Each host step runs `prepare-sources.sh` with a cleared
+environment, so the script finds `bash` and its other tools only on the `PATH`
+that the step gives it: `/usr/bin:/bin` on Linux, and `CQ_PREPARE_PATH` on
+macOS.
 Execution also requires declared C and C++ compilers, linker,
 archiver, indexer, CMake and its generator, make, Perl, libclang, and the
 platform SDK. Use a fresh, task-owned Cargo home for each acquisition or
@@ -104,20 +98,68 @@ evidence.
 
 ## Dependency checkpoint
 
-Check [Open weaknesses](#open-weaknesses) before you run any block in this
-section.
-
 Only the coordinator runs this stage. It resolves and fetches public Cargo
 inputs, but it must not build or run build scripts, proc macros, libraries,
 fixture authors, or tests.
 
-From the repository root, set fresh task-owned input, Cargo-cache, and evidence
-directories, and set `CQ_CHECKPOINT_BASE`. It names the clean reviewed commit
-this checkpoint resolves from, by full commit ID. Keep the input directory
-outside the checkout or under a path that Git ignores: it already holds the
-archives when the block tests for a clean tree. `CQ_REVISION` in later steps is
-a separate setting. In each of those steps it names the revision the step runs
-at, which holds the locks this checkpoint writes. Then run:
+Start the checkpoint block, the hosted macOS block, and the block under
+[Restore the Linux Cargo resolution home](#restore-the-linux-cargo-resolution-home)
+each from a clean shell. A block's own commands, such as `git` and `sha256sum`,
+use that shell's functions, `PATH`, and `GIT_*` variables, and no block checks
+them.
+
+Run the checkpoint block, a renewal, and the hosted macOS block only in a fresh
+clone of the reviewed commit, and make a new clone for each run. `git status`
+alone does not show that a checkout is fresh: index flags, exclude files, and
+settings can hide a change from it, and it leaves out ignored files such as an
+old `target/`, where Cargo keeps answers it had from rustc. So the block also
+compares the checkout with the commit itself, and stops if a tracked file
+differs or if Git lists any other file or directory, ignored or not. It does not
+examine what is inside `.git`. Git also lists no other entry of that name, no
+FIFO or socket, and nothing in a directory that it cannot read.
+
+From the repository root, set fresh task-owned input, Cargo-cache, Cargo
+working, and evidence directories, all outside the checkout, and set
+`CQ_CHECKPOINT_BASE`. It names the clean reviewed commit this checkpoint
+resolves from, by full commit ID, and the block records it in
+`checkpoint-base.txt` in the evidence directory. The block also lists there, in
+`prepare-tools.txt`, the main tools that `prepare-sources.sh` uses and the
+version of bash. `CQ_REVISION` in later steps is a separate setting. In each of
+those steps it names the revision the step runs at, which holds the locks this
+checkpoint writes.
+
+Set `CQ_CARGO_BIN` and `CQ_RUSTC_BIN` to the absolute paths of the direct Rust
+1.98.1 binaries: the files `cargo` and `rustc` in the `bin` directory of the
+installed 1.98.1 toolchain, not rustup's proxies of the same names. This step
+installs no toolchain. The block tests that each path is a regular executable
+file and not a symbolic link, which does not prove that it is a direct binary.
+
+Give `CQ_CARGO_HOME` and `CQ_CARGO_WORK` as absolute paths. `CQ_CARGO_HOME`
+must be new or empty, because Cargo reuses a source that an earlier run
+unpacked there without hashing its files again. `CQ_CARGO_WORK` is an existing,
+empty directory with no `.cargo/config`, `.cargo/config.toml`,
+`rust-toolchain`, or `rust-toolchain.toml` in any directory above it. That
+rules out the checkout, which has two of these files, and a home directory that
+has a `.cargo/config.toml`.
+
+The block runs every rustc and Cargo command through `cq_isolated`: from
+`CQ_CARGO_WORK`, with a cleared environment. Each command receives only `HOME`
+(that same directory), `CARGO_HOME`, `RUSTC`, a `PATH` made of the Cargo
+binary's directory, `/usr/bin`, and `/bin`, and two fixed settings that restate
+Cargo's defaults. No proxy, certificate, locale, or rustup variable of the
+caller reaches them. That is true only of variables: when Cargo has no
+`http.proxy` of its own it uses Git's, and `/etc/gitconfig` is still read.
+
+Before each command, `cq_isolated` stops if one of those four files is in the
+working directory or above it, if the Cargo home holds a configuration or
+credentials file, or if any directory above the proof, other than the repository
+root, holds a `Cargo.toml`, because Cargo looks for a workspace root upward from
+the manifest.
+
+Cargo looks for configuration from its working directory, so it does not read
+the repository's `.cargo/config.toml`, which sets offline mode.
+`--config net.offline=false` therefore only restates Cargo's default, and the
+`--offline` flag alone makes the metadata and tree commands offline. Then run:
 
 ```sh
 set -euo pipefail
@@ -125,69 +167,168 @@ CQ_REPO=$(git rev-parse --show-toplevel)
 CQ_PROOF="$CQ_REPO/proofs/exact-target-tough"
 CQ_INPUTS=${CQ_INPUTS:?set CQ_INPUTS to the public-source directory}
 CQ_CARGO_HOME=${CQ_CARGO_HOME:?set CQ_CARGO_HOME to a fresh task-owned Cargo home}
+CQ_CARGO_WORK=${CQ_CARGO_WORK:?set CQ_CARGO_WORK to a fresh task-owned Cargo working directory}
 CQ_EVIDENCE=${CQ_EVIDENCE:?set CQ_EVIDENCE to a fresh task-owned output directory}
 CQ_CHECKPOINT_BASE=${CQ_CHECKPOINT_BASE:?set the commit this checkpoint resolves from}
-export CARGO_HOME=$CQ_CARGO_HOME
+CQ_CARGO_BIN=${CQ_CARGO_BIN:?set the direct Cargo 1.98.1 executable}
+CQ_RUSTC_BIN=${CQ_RUSTC_BIN:?set the direct rustc 1.98.1 executable}
 
-test "$(git rev-parse HEAD)" = "$CQ_CHECKPOINT_BASE"
-test -z "$(git status --porcelain=v1 --untracked-files=all)"
-(cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
-"$CQ_PROOF/scripts/prepare-sources.sh" \
-  --dependency-checkpoint "$CQ_INPUTS" "$CQ_PROOF/.work/tough"
+[[ "$CQ_CARGO_HOME" = /* && "$CQ_CARGO_WORK" = /* && \
+  "$CQ_CARGO_BIN" = /* && "$CQ_RUSTC_BIN" = /* ]]
+test -f "$CQ_CARGO_BIN"
+test ! -L "$CQ_CARGO_BIN"
+test -x "$CQ_CARGO_BIN"
+test -f "$CQ_RUSTC_BIN"
+test ! -L "$CQ_RUSTC_BIN"
+test -x "$CQ_RUSTC_BIN"
+test -d "$CQ_CARGO_WORK"
+mkdir -p "$CQ_CARGO_HOME"
+for cq_directory in "$CQ_CARGO_HOME" "$CQ_CARGO_WORK"; do
+  cq_listing=$(ls -A "$cq_directory/")
+  if test -n "$cq_listing"; then
+    echo "Not empty: $cq_directory" >&2
+    exit 1
+  fi
+done
 
-case "$(rustc --version)" in
+# Run one rustc or Cargo command from CQ_CARGO_WORK with a cleared
+# environment. Cargo reads configuration from its working directory and from
+# every directory above it, and looks for a workspace root above the manifest,
+# so stop if either is there.
+cq_isolated() (
+  cd "$CQ_CARGO_WORK" || exit 1
+  cq_directory=$(pwd -P) || exit 1
+  while :; do
+    for cq_name in .cargo/config .cargo/config.toml \
+        rust-toolchain rust-toolchain.toml; do
+      if test -e "$cq_directory/$cq_name" \
+          || test -L "$cq_directory/$cq_name"; then
+        echo "Cargo configuration or toolchain file: $cq_directory/$cq_name" >&2
+        exit 1
+      fi
+    done
+    test "$cq_directory" != / || break
+    cq_directory=$(dirname "$cq_directory")
+  done
+  for cq_name in config config.toml credentials credentials.toml; do
+    if test -e "$CQ_CARGO_HOME/$cq_name" \
+        || test -L "$CQ_CARGO_HOME/$cq_name"; then
+      echo "Cargo home holds $cq_name" >&2
+      exit 1
+    fi
+  done
+  cq_directory=$(dirname "$CQ_PROOF")
+  while :; do
+    if test "$cq_directory" != "$CQ_REPO" \
+        && { test -e "$cq_directory/Cargo.toml" \
+          || test -L "$cq_directory/Cargo.toml"; }; then
+      echo "Cargo.toml above the proof: $cq_directory/Cargo.toml" >&2
+      exit 1
+    fi
+    test "$cq_directory" != / || break
+    cq_directory=$(dirname "$cq_directory")
+  done
+  exec /usr/bin/env -i \
+    "HOME=$CQ_CARGO_WORK" \
+    "CARGO_HOME=$CQ_CARGO_HOME" \
+    CARGO_NET_GIT_FETCH_WITH_CLI=false \
+    CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
+    "RUSTC=$CQ_RUSTC_BIN" \
+    "PATH=$(dirname "$CQ_CARGO_BIN"):/usr/bin:/bin" \
+    "$@"
+)
+cq_cargo() { cq_isolated "$CQ_CARGO_BIN" "$@"; }
+cq_rustc() { cq_isolated "$CQ_RUSTC_BIN" "$@"; }
+
+case "$(cq_rustc --version)" in
   "rustc 1.98.1 "*) ;;
   *) echo "Rust 1.98.1 is required" >&2; exit 1 ;;
 esac
-case "$(cargo --version)" in
+case "$(cq_cargo --version)" in
   "cargo 1.98.1 "*) ;;
   *) echo "Cargo 1.98.1 is required" >&2; exit 1 ;;
 esac
-rustc -Vv >"$CQ_EVIDENCE/rustc.txt"
-cargo -Vv >"$CQ_EVIDENCE/cargo.txt"
+
+test "$(git rev-parse HEAD)" = "$CQ_CHECKPOINT_BASE"
+cq_status=$(git status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
+# Index flags, exclude files, attributes, and settings can hide a difference
+# from git status, so compare again through an empty temporary repository that
+# has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
+  cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git rev-parse HEAD)"
+  cq_git ls-files --modified --others --directory
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Not a fresh clone of the commit:" "$cq_extra" >&2
+  exit 1
+fi
+printf '%s\n' "$CQ_CHECKPOINT_BASE" >"$CQ_EVIDENCE/checkpoint-base.txt"
+/usr/bin/env -i PATH=/usr/bin:/bin bash --norc -c 'type -P bash python3 tar patch \
+  find sed grep sha256sum && echo "$BASH_VERSION"' >"$CQ_EVIDENCE/prepare-tools.txt"
+(cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
+/usr/bin/env -i PATH=/usr/bin:/bin \
+  bash "$CQ_PROOF/scripts/prepare-sources.sh" \
+  --dependency-checkpoint "$CQ_INPUTS" "$CQ_PROOF/.work/tough"
+
+cq_rustc -Vv >"$CQ_EVIDENCE/rustc.txt"
+cq_cargo -Vv >"$CQ_EVIDENCE/cargo.txt"
 sha256sum "$CQ_PROOF/.work/tough/.codiquary-prepared-tree" \
   >"$CQ_EVIDENCE/dependency-tree.sha256"
 
 mkdir -p "$CQ_PROOF/locks"
-cargo generate-lockfile \
+cq_cargo generate-lockfile \
   --manifest-path "$CQ_PROOF/Cargo.toml" \
   --config net.offline=false
-cargo generate-lockfile \
+cq_cargo generate-lockfile \
   --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --config net.offline=false
 cp "$CQ_PROOF/.work/tough/Cargo.lock" \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock"
 
-cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
   --target x86_64-unknown-linux-gnu --config net.offline=false
-cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
   --target aarch64-apple-darwin --config net.offline=false
-cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
   --target x86_64-unknown-linux-gnu --config net.offline=false
-cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
   --target aarch64-apple-darwin --config net.offline=false
 
 for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
-  cargo metadata --manifest-path "$CQ_PROOF/Cargo.toml" \
+  cq_cargo metadata --manifest-path "$CQ_PROOF/Cargo.toml" \
     --locked --offline --format-version 1 --filter-platform "$target" \
     >"$CQ_EVIDENCE/linux-generated-proof-metadata-$target.json"
-  cargo metadata --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  cq_cargo metadata --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
     --locked --offline --format-version 1 --filter-platform "$target" \
     >"$CQ_EVIDENCE/linux-generated-tough-workspace-metadata-$target.json"
-  cargo tree --manifest-path "$CQ_PROOF/Cargo.toml" \
+  cq_cargo tree --manifest-path "$CQ_PROOF/Cargo.toml" \
     --locked --offline --target "$target" -e features \
     >"$CQ_EVIDENCE/linux-generated-proof-features-$target.txt"
-  cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
     --locked --offline --target "$target" -e features \
     >"$CQ_EVIDENCE/linux-generated-tough-workspace-features-$target.txt"
-  cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
     --locked --offline -p tough --target "$target" -e features \
     >"$CQ_EVIDENCE/linux-generated-tough-package-features-$target.txt"
-  cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
     --locked --offline -p tough --target "$target" \
     -e normal,build,dev --no-dedupe --prefix depth \
     >"$CQ_EVIDENCE/linux-generated-tough-package-reachability-$target.txt"
-  cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+  cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
     --locked --offline -p tough --target "$target" \
     -e normal,build,dev --no-dedupe --prefix none --format '{p}' \
     | sed '/^\[/d' | LC_ALL=C sort -u \
@@ -199,18 +340,27 @@ sha256sum "$CQ_PROOF/Cargo.lock" \
   >"$CQ_EVIDENCE/locks.sha256"
 ```
 
+Keep this clone until both locks are committed from it, because the evidence
+holds only their digests. If either lock changed, the same commit also holds
+this guide's pins, re-derived as described for a renewal below. For the hosted
+macOS run, `CQ_REVISION` then names that commit, once it is reviewed.
+
 A renewal replaces the checkpoint when one locked input must move, for
 example to take a security fix. It voids the previous checkpoint and every
 piece of evidence that depends on either lock. Run the block above with its
-lock commands, from `mkdir -p` through the copy into `locks/`, replaced by a
-targeted update of the one package in each root. Install the committed
-workspace lock, update the workspace root first, and copy the result back:
+lock commands, from `mkdir -p "$CQ_PROOF/locks"` through the copy into
+`locks/`, replaced by a targeted update of the one package in each root. For a
+renewal, `CQ_CHECKPOINT_BASE` names the clean reviewed commit that holds the
+locks the renewal starts from. Both renewal blocks below call `cq_cargo`, which
+the block above defines before its lock commands, so run them in the shell that
+ran that part of it. Install the committed workspace lock, update the workspace
+root first, and copy the result back:
 
 ```sh
 CQ_PACKAGE=${CQ_PACKAGE:?set CQ_PACKAGE to the one package to move}
 cp "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   "$CQ_PROOF/.work/tough/Cargo.lock"
-cargo update --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo update --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   -p "$CQ_PACKAGE" --config net.offline=false
 cp "$CQ_PROOF/.work/tough/Cargo.lock" \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock"
@@ -227,7 +377,7 @@ the package's entry at that version (its `name`, `version`, `source`, and
 
 ```sh
 CQ_VERSION=${CQ_VERSION:?set CQ_VERSION to the new version without its v}
-cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
+cq_cargo update --manifest-path "$CQ_PROOF/Cargo.toml" \
   -p "$CQ_PACKAGE" --precise "$CQ_VERSION" --config net.offline=false
 cq_lock_entry() {
   awk -v name="name = \"$CQ_PACKAGE\"" \
@@ -291,64 +441,183 @@ replay.
 Resolve the locks only once per checkpoint. After the coordinator freezes
 those exact files, confirm the actual hosted macOS arm64 graph without
 regenerating either lock.
-On the hosted macOS checkout, set a fresh public-source directory, Cargo home,
-and evidence directory, then run:
+In a fresh clone of the frozen revision on the hosted macOS machine, set a fresh
+public-source directory, Cargo home, Cargo working directory, and evidence
+directory, all outside the checkout. `CQ_CARGO_BIN`, `CQ_RUSTC_BIN`,
+`CQ_CARGO_HOME`, and `CQ_CARGO_WORK` follow the same rules as in the Linux
+block above, and `cq_isolated` is the same function with the same limits. Set
+`CQ_PREPARE_PATH` to the absolute directories, separated by colons, where
+`prepare-sources.sh` is to find its tools; the first `bash` in them must also
+be 4.1 or newer. Include the system directories, `/usr/bin` and `/bin`, because
+the script also needs ordinary commands that the block does not check. The block
+checks for the main tools, lists them and that bash's version in
+`prepare-tools.txt`, and records `CQ_REVISION` in `checkpoint-revision.txt`,
+both in the evidence directory. Then run:
 
 ```sh
 set -euo pipefail
+case "$BASH_VERSION" in
+  [1-3].* | 4.0.*) echo "Run this block with bash 4.1 or newer" >&2; exit 1 ;;
+esac
 CQ_REPO=$(git rev-parse --show-toplevel)
 CQ_PROOF="$CQ_REPO/proofs/exact-target-tough"
 CQ_INPUTS=${CQ_INPUTS:?set CQ_INPUTS to the public-source directory}
 CQ_CARGO_HOME=${CQ_CARGO_HOME:?set CQ_CARGO_HOME to a fresh task-owned Cargo home}
+CQ_CARGO_WORK=${CQ_CARGO_WORK:?set CQ_CARGO_WORK to a fresh task-owned Cargo working directory}
 CQ_EVIDENCE=${CQ_EVIDENCE:?set CQ_EVIDENCE to a fresh task-owned output directory}
 CQ_REVISION=${CQ_REVISION:?set CQ_REVISION to the frozen dependency-checkpoint revision}
-export CARGO_HOME=$CQ_CARGO_HOME
+CQ_PREPARE_PATH=${CQ_PREPARE_PATH:?set the directories that hold the tools for prepare-sources.sh}
+CQ_CARGO_BIN=${CQ_CARGO_BIN:?set the direct Cargo 1.98.1 executable}
+CQ_RUSTC_BIN=${CQ_RUSTC_BIN:?set the direct rustc 1.98.1 executable}
+
+[[ "$CQ_CARGO_HOME" = /* && "$CQ_CARGO_WORK" = /* && \
+  "$CQ_CARGO_BIN" = /* && "$CQ_RUSTC_BIN" = /* ]]
+[[ "$CQ_PREPARE_PATH" = /* && "$CQ_PREPARE_PATH" != *:[!/]* && \
+  "$CQ_PREPARE_PATH" != *: ]]
+test -f "$CQ_CARGO_BIN"
+test ! -L "$CQ_CARGO_BIN"
+test -x "$CQ_CARGO_BIN"
+test -f "$CQ_RUSTC_BIN"
+test ! -L "$CQ_RUSTC_BIN"
+test -x "$CQ_RUSTC_BIN"
+test -d "$CQ_CARGO_WORK"
+mkdir -p "$CQ_CARGO_HOME"
+for cq_directory in "$CQ_CARGO_HOME" "$CQ_CARGO_WORK"; do
+  cq_listing=$(ls -A "$cq_directory/")
+  if test -n "$cq_listing"; then
+    echo "Not empty: $cq_directory" >&2
+    exit 1
+  fi
+done
+
+# Run one rustc or Cargo command from CQ_CARGO_WORK with a cleared
+# environment. Cargo reads configuration from its working directory and from
+# every directory above it, and looks for a workspace root above the manifest,
+# so stop if either is there.
+cq_isolated() (
+  cd "$CQ_CARGO_WORK" || exit 1
+  cq_directory=$(pwd -P) || exit 1
+  while :; do
+    for cq_name in .cargo/config .cargo/config.toml \
+        rust-toolchain rust-toolchain.toml; do
+      if test -e "$cq_directory/$cq_name" \
+          || test -L "$cq_directory/$cq_name"; then
+        echo "Cargo configuration or toolchain file: $cq_directory/$cq_name" >&2
+        exit 1
+      fi
+    done
+    test "$cq_directory" != / || break
+    cq_directory=$(dirname "$cq_directory")
+  done
+  for cq_name in config config.toml credentials credentials.toml; do
+    if test -e "$CQ_CARGO_HOME/$cq_name" \
+        || test -L "$CQ_CARGO_HOME/$cq_name"; then
+      echo "Cargo home holds $cq_name" >&2
+      exit 1
+    fi
+  done
+  cq_directory=$(dirname "$CQ_PROOF")
+  while :; do
+    if test "$cq_directory" != "$CQ_REPO" \
+        && { test -e "$cq_directory/Cargo.toml" \
+          || test -L "$cq_directory/Cargo.toml"; }; then
+      echo "Cargo.toml above the proof: $cq_directory/Cargo.toml" >&2
+      exit 1
+    fi
+    test "$cq_directory" != / || break
+    cq_directory=$(dirname "$cq_directory")
+  done
+  exec /usr/bin/env -i \
+    "HOME=$CQ_CARGO_WORK" \
+    "CARGO_HOME=$CQ_CARGO_HOME" \
+    CARGO_NET_GIT_FETCH_WITH_CLI=false \
+    CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
+    "RUSTC=$CQ_RUSTC_BIN" \
+    "PATH=$(dirname "$CQ_CARGO_BIN"):/usr/bin:/bin" \
+    "$@"
+)
+cq_cargo() { cq_isolated "$CQ_CARGO_BIN" "$@"; }
+cq_rustc() { cq_isolated "$CQ_RUSTC_BIN" "$@"; }
+
+case "$(cq_rustc --version)" in
+  "rustc 1.98.1 "*) ;;
+  *) echo "Rust 1.98.1 is required" >&2; exit 1 ;;
+esac
+case "$(cq_cargo --version)" in
+  "cargo 1.98.1 "*) ;;
+  *) echo "Cargo 1.98.1 is required" >&2; exit 1 ;;
+esac
 
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
-test -z "$(git status --porcelain=v1)"
+cq_status=$(git status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
+# Index flags, exclude files, attributes, and settings can hide a difference
+# from git status, so compare again through an empty temporary repository that
+# has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
+  cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git rev-parse HEAD)"
+  cq_git ls-files --modified --others --directory
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Not a fresh clone of the commit:" "$cq_extra" >&2
+  exit 1
+fi
+printf '%s\n' "$CQ_REVISION" >"$CQ_EVIDENCE/checkpoint-revision.txt"
+/usr/bin/env -i "PATH=$CQ_PREPARE_PATH" bash --norc -c \
+  'type -P bash python3 tar patch find sed grep sha256sum \
+    && echo "$BASH_VERSION" \
+    && [[ $BASH_VERSION != [1-3].* && $BASH_VERSION != 4.0.* ]]' \
+  >"$CQ_EVIDENCE/prepare-tools.txt" \
+  || { echo "CQ_PREPARE_PATH lacks bash 4.1 or another tool" >&2; exit 1; }
 (cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
-"$CQ_PROOF/scripts/prepare-sources.sh" \
+/usr/bin/env -i "PATH=$CQ_PREPARE_PATH" \
+  bash "$CQ_PROOF/scripts/prepare-sources.sh" \
   --dependency-checkpoint "$CQ_INPUTS" "$CQ_PROOF/.work/tough"
 cp "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   "$CQ_PROOF/.work/tough/Cargo.lock"
 
-case "$(rustc --version)" in
-  "rustc 1.98.1 "*) ;;
-  *) echo "Rust 1.98.1 is required" >&2; exit 1 ;;
-esac
-case "$(cargo --version)" in
-  "cargo 1.98.1 "*) ;;
-  *) echo "Cargo 1.98.1 is required" >&2; exit 1 ;;
-esac
-rustc -Vv >"$CQ_EVIDENCE/rustc.txt"
-cargo -Vv >"$CQ_EVIDENCE/cargo.txt"
+cq_rustc -Vv >"$CQ_EVIDENCE/rustc.txt"
+cq_cargo -Vv >"$CQ_EVIDENCE/cargo.txt"
 
-cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
   --target aarch64-apple-darwin --config net.offline=false
-cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
+cq_cargo fetch --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
   --target aarch64-apple-darwin --config net.offline=false
-cargo metadata --manifest-path "$CQ_PROOF/Cargo.toml" \
+cq_cargo metadata --manifest-path "$CQ_PROOF/Cargo.toml" \
   --locked --offline --format-version 1 \
   --filter-platform aarch64-apple-darwin \
   >"$CQ_EVIDENCE/hosted-macos-proof-metadata-aarch64-apple-darwin.json"
-cargo metadata --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo metadata --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --locked --offline --format-version 1 \
   --filter-platform aarch64-apple-darwin \
   >"$CQ_EVIDENCE/hosted-macos-tough-workspace-metadata-aarch64-apple-darwin.json"
-cargo tree --manifest-path "$CQ_PROOF/Cargo.toml" \
+cq_cargo tree --manifest-path "$CQ_PROOF/Cargo.toml" \
   --locked --offline --target aarch64-apple-darwin -e features \
   >"$CQ_EVIDENCE/hosted-macos-proof-features-aarch64-apple-darwin.txt"
-cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --locked --offline --target aarch64-apple-darwin -e features \
   >"$CQ_EVIDENCE/hosted-macos-tough-workspace-features-aarch64-apple-darwin.txt"
-cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --locked --offline -p tough --target aarch64-apple-darwin -e features \
   >"$CQ_EVIDENCE/hosted-macos-tough-package-features-aarch64-apple-darwin.txt"
-cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --locked --offline -p tough --target aarch64-apple-darwin \
   -e normal,build,dev --no-dedupe --prefix depth \
   >"$CQ_EVIDENCE/hosted-macos-tough-package-reachability-aarch64-apple-darwin.txt"
-cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
+cq_cargo tree --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" \
   --locked --offline -p tough --target aarch64-apple-darwin \
   -e normal,build,dev --no-dedupe --prefix none --format '{p}' \
   | sed '/^\[/d' | LC_ALL=C sort -u \
@@ -371,7 +640,7 @@ Set the three paths to one matching observer and target, then run exactly:
 CQ_METADATA=${CQ_METADATA:?set CQ_METADATA to the matching Tough workspace metadata}
 CQ_COORDINATES=${CQ_COORDINATES:?set CQ_COORDINATES to the matching Tough package coordinates}
 CQ_INVENTORY=${CQ_INVENTORY:?set CQ_INVENTORY to a new JSON output path}
-python3 - "$CQ_METADATA" "$CQ_COORDINATES" "$CQ_INVENTORY" <<'PY'
+python3 -I - "$CQ_METADATA" "$CQ_COORDINATES" "$CQ_INVENTORY" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -3934,8 +4203,25 @@ source tree and populates one new task-owned resolution home with exactly two
 online `cargo fetch --locked` actions, one per unchanged lock and without
 `--target`, so Cargo requests all target dependencies. The unchanged normalizer
 requires both locks' complete registry package union. This replaces, and does
-not rely on, any existing ignored `.work/tough` tree. Set the two tool paths to
-direct Rust 1.98.1 binaries; this step installs no host package or toolchain.
+not rely on, any existing ignored `.work/tough` tree. Start the block from a
+clean shell, and set the two tool paths to direct Rust 1.98.1 binaries, chosen
+as [Dependency checkpoint](#dependency-checkpoint) describes; this step installs
+no host package or toolchain.
+
+The block runs each of its rustc and Cargo commands, the two fetches included,
+with a cleared environment and from the new, empty host home. The locks fix the
+checksum of every registry crate, but they do not fix the registry, the proxy,
+or the certificates that a configuration file can name. Before each command the
+block therefore stops if a `.cargo/config`, `.cargo/config.toml`,
+`rust-toolchain`, or `rust-toolchain.toml` exists in the host home or in any
+directory above it, or if a `Cargo.toml` other than the repository root's
+exists above the proof. An acquisition root inside the checkout stops the block
+for the first of these reasons, as does one under a home directory that has a
+`.cargo/config.toml`. Unlike the dependency checkpoint, this block needs no
+fresh clone: it stops if a tracked file differs from the commit, but not for an
+ignored file. As in the dependency checkpoint, the block does not prove
+that the two tool paths are direct binaries, and Git's `http.proxy` can still
+apply.
 
 The `.codiquary-prepared-tree` file is the dependency-checkpoint source listing
 created before this block installs the reviewed workspace lock. Its `Cargo.lock`
@@ -3978,7 +4264,31 @@ mkdir -p "$CQ_RESOLUTION_CARGO_HOME" "$CQ_CARGO_HOST_HOME" \
 chmod 700 "$CQ_CARGO_ACQUISITION_ROOT" "$CQ_RESOLUTION_CARGO_HOME" \
   "$CQ_CARGO_HOST_HOME" "$CQ_CARGO_ACQUISITION_EVIDENCE"
 
-test -z "$(git -C "$CQ_REPO" status --porcelain=v1)"
+cq_status=$(git -C "$CQ_REPO" status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
+# Index flags, attributes, and settings can hide a changed file from git status,
+# so compare again through an empty temporary repository that has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
+  cq_objects=$(git -C "$CQ_REPO" rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git -C "$CQ_REPO" rev-parse HEAD)"
+  cq_git ls-files --modified
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Tracked files differ from the commit:" "$cq_extra" >&2
+  exit 1
+fi
 (
   cd "$CQ_INPUTS"
   sha256sum -c "$CQ_PROOF/source-archives.sha256"
@@ -3990,7 +4300,8 @@ printf '%s  %s\n' \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   | sha256sum -c -
 
-"$CQ_PROOF/scripts/prepare-sources.sh" \
+/usr/bin/env -i PATH=/usr/bin:/bin \
+  bash "$CQ_PROOF/scripts/prepare-sources.sh" \
   --dependency-checkpoint "$CQ_INPUTS" "$CQ_PROOF/.work/tough"
 cp "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   "$CQ_PROOF/.work/tough/Cargo.lock"
@@ -4008,27 +4319,62 @@ cargo_environment=(
   "RUSTC=$CQ_RUSTC_BIN"
   "PATH=$(dirname "$CQ_CARGO_BIN"):/usr/bin:/bin"
 )
-case "$("${cargo_environment[@]}" "$CQ_RUSTC_BIN" --version)" in
+# Run one rustc or Cargo command from the new, empty host home with that
+# environment. Cargo reads configuration from its working directory and from
+# every directory above it, and looks for a workspace root above the manifest,
+# so stop if either is there.
+cargo_isolated() (
+  cd "$CQ_CARGO_HOST_HOME" || exit 1
+  directory=$(pwd -P) || exit 1
+  while :; do
+    for name in .cargo/config .cargo/config.toml \
+        rust-toolchain rust-toolchain.toml; do
+      if test -e "$directory/$name" || test -L "$directory/$name"; then
+        printf '%s\n' \
+          "Cargo configuration or toolchain file: $directory/$name" >&2
+        exit 1
+      fi
+    done
+    test "$directory" != / || break
+    directory=$(dirname "$directory")
+  done
+  directory=$(dirname "$CQ_PROOF")
+  while :; do
+    if test "$directory" != "$CQ_REPO" \
+        && { test -e "$directory/Cargo.toml" \
+          || test -L "$directory/Cargo.toml"; }; then
+      printf '%s\n' \
+        "Cargo.toml above the proof: $directory/Cargo.toml" >&2
+      exit 1
+    fi
+    test "$directory" != / || break
+    directory=$(dirname "$directory")
+  done
+  exec "${cargo_environment[@]}" "$@"
+)
+case "$(cargo_isolated "$CQ_RUSTC_BIN" --version)" in
   "rustc 1.98.1 "*) ;;
   *) printf '%s\n' 'rustc 1.98.1 is required' >&2; exit 1 ;;
 esac
-case "$("${cargo_environment[@]}" "$CQ_CARGO_BIN" --version)" in
+case "$(cargo_isolated "$CQ_CARGO_BIN" --version)" in
   "cargo 1.98.1 "*) ;;
   *) printf '%s\n' 'Cargo 1.98.1 is required' >&2; exit 1 ;;
 esac
-"${cargo_environment[@]}" "$CQ_RUSTC_BIN" -Vv \
+cargo_isolated "$CQ_RUSTC_BIN" -Vv \
   > "$CQ_CARGO_ACQUISITION_EVIDENCE/rustc.txt"
-"${cargo_environment[@]}" "$CQ_CARGO_BIN" -Vv \
+cargo_isolated "$CQ_CARGO_BIN" -Vv \
   > "$CQ_CARGO_ACQUISITION_EVIDENCE/cargo.txt"
 
-"${cargo_environment[@]}" "$CQ_CARGO_BIN" fetch \
+cargo_isolated "$CQ_CARGO_BIN" fetch \
   --manifest-path "$CQ_PROOF/Cargo.toml" --locked \
   --config net.offline=false \
-  > "$CQ_CARGO_ACQUISITION_EVIDENCE/proof-fetch.log" 2>&1
-"${cargo_environment[@]}" "$CQ_CARGO_BIN" fetch \
+  > "$CQ_CARGO_ACQUISITION_EVIDENCE/proof-fetch.log" 2>&1 \
+  || { cat "$CQ_CARGO_ACQUISITION_EVIDENCE/proof-fetch.log" >&2; exit 1; }
+cargo_isolated "$CQ_CARGO_BIN" fetch \
   --manifest-path "$CQ_PROOF/.work/tough/Cargo.toml" --locked \
   --config net.offline=false \
-  > "$CQ_CARGO_ACQUISITION_EVIDENCE/tough-fetch.log" 2>&1
+  > "$CQ_CARGO_ACQUISITION_EVIDENCE/tough-fetch.log" 2>&1 \
+  || { cat "$CQ_CARGO_ACQUISITION_EVIDENCE/tough-fetch.log" >&2; exit 1; }
 
 for prohibited in config config.toml credentials credentials.toml; do
   test ! -e "$CQ_RESOLUTION_CARGO_HOME/$prohibited"
@@ -8158,7 +8504,7 @@ execution and renews that review.
 
 Hosted macOS arm64 is a separate later admission. Linux-generated macOS target
 metadata is not a hosted observation. Before hosted fixture-independent replay,
-bind Bash with `mapfile`, Python 3.11 or newer, GNU-compatible preparation and
+bind Bash 4.1 or newer, Python 3.11 or newer, GNU-compatible preparation and
 checksum tools, Rust/Cargo 1.98.1 with rustfmt and Clippy, exact Xcode and SDK
 identities, one exact libclang file, a fresh verified Cargo home, and an
 OS-enforced offline boundary. Do not reuse `cq_linux_run` or report Linux
@@ -8475,12 +8821,17 @@ The corrected source admits no operation by itself. Preserve these observations
 at each transition; a changed source, input, controller, image, cache, phase
 boundary, or evidence dependency invalidates every affected later gate.
 
-1. **Dependency checkpoint:** before resolution or fetching, require the clean
-   reviewed source revision, exact two public source archives, fresh task-owned
-   input, Cargo-home, and evidence directories, Rust/Cargo 1.98.1, and an empty
-   index. Observe both generated locks, both hosted-target graphs, exact `-p
-   tough` reachability, build scripts, proc macros, licenses, checksums, and the
-   prepared path-source digest before any compilation.
+1. **Dependency checkpoint:** before resolution or fetching, require a fresh
+   clone of the clean reviewed source revision, exact two public source
+   archives, fresh task-owned input, Cargo-home, Cargo working, and evidence
+   directories outside the checkout, the Cargo home and working directory empty,
+   direct Rust/Cargo 1.98.1 binaries, no Cargo configuration or toolchain file
+   in or above the Cargo working directory, no `Cargo.toml` above the proof
+   except the repository root's, and an empty index. Observe the recorded base
+   commit, the hosted run's recorded revision, both runs' recorded tools, both
+   generated locks, both hosted-target graphs, exact `-p tough` reachability,
+   build scripts, proc macros, licenses, checksums, and the prepared path-source
+   digest before any compilation.
 2. **Offline OCI construction:** before staging or build, require the reviewed
    executor source/input bundle, acquired-file manifests, seven exact public
    base blobs, deterministic base archive, and its atomic identity. Observe
@@ -8749,11 +9100,11 @@ CQ_REVISION=${CQ_REVISION:?set the clean reviewed revision}
 (
   cd "$CQ_REPO"
   test "$(git rev-parse HEAD)" = "$CQ_REVISION"
-  test -z "$(git status --porcelain=v1)"
+  test -z "$(git status --porcelain=v1 --untracked-files=all)"
   test ! -e .venv
   python3 -m venv .venv
   .venv/bin/python -m pip install -r scripts/requirements-policy.txt
-  test -z "$(git status --porcelain=v1)"
+  test -z "$(git status --porcelain=v1 --untracked-files=all)"
 )
 ```
 
@@ -8762,7 +9113,7 @@ The final replay itself uses no network:
 ```sh
 CQ_REVISION=${CQ_REVISION:?set the clean reviewed revision}
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
-test -z "$(git status --porcelain=v1)"
+test -z "$(git status --porcelain=v1 --untracked-files=all)"
 printf '%s  %s\n' \
   "$CQ_PROOF_LOCK_SHA256" "$CQ_PROOF/Cargo.lock" \
   "$CQ_TOUGH_LOCK_SHA256" "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
@@ -8777,7 +9128,7 @@ cq_linux_run /bin/bash -c '
   evidence=/phase/output
 
   test "$(git -C "$repo" rev-parse HEAD)" = "'$CQ_REVISION'"
-  test -z "$(git -C "$repo" status --porcelain=v1)"
+  test -z "$(git -C "$repo" status --porcelain=v1 --untracked-files=all)"
   (cd /inputs && sha256sum -c "$proof/source-archives.sha256")
   /bin/bash "$proof/scripts/prepare-sources.sh" \
     --all /inputs "$proof/.work/tough"
@@ -8818,7 +9169,7 @@ cq_linux_run /bin/bash -c '
     --manifest "$repo/fixtures/conformance/exact-target-v1/manifest.json" \
     --platform linux-x86_64 --output "$evidence"
   git -C "$repo" diff --check
-  test -z "$(git -C "$repo" status --porcelain=v1)"
+  test -z "$(git -C "$repo" status --porcelain=v1 --untracked-files=all)"
   (
     cd "$evidence"
     find . -maxdepth 1 -type f ! -name evidence.sha256 -print \
@@ -8834,7 +9185,7 @@ cq_linux_run /bin/bash -c '
   ./scripts/check-repository.sh
 )
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
-test -z "$(git status --porcelain=v1)"
+test -z "$(git status --porcelain=v1 --untracked-files=all)"
 ```
 
 The repository policy check runs on the host, at the same revision, in the
