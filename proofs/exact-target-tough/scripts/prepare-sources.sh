@@ -109,7 +109,7 @@ if [[ "$mode" == --all ]]; then
     cp -- "$lock" "$tmp/tree/Cargo.lock"
 fi
 
-python3 - "$tmp/tree" >"$tmp/tree/.codiquary-prepared-tree" <<'PY'
+python3 -I - "$tmp/tree" >"$tmp/tree/.codiquary-prepared-tree" <<'PY'
 import hashlib
 import os
 from pathlib import Path
