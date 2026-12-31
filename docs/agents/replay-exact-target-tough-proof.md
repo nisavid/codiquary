@@ -40,11 +40,6 @@ before the proof's test is ever run. The numbers are fixed: they match the
 which gives the detail and lists the smaller repairs that are also owed, with
 their own deadlines.
 
-**Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
-section**, including a renewal and the hosted macOS confirmation, until every
-repair that the comment lists before the checkpoint is made. No numbered
-weakness remains listed under this step.
-
 **Do not call the container engine**, for any purpose, until these and every
 other repair that the comment lists before an engine call are made:
 
@@ -87,12 +82,14 @@ The Sequoia archive comes from
 Acquisition is a separate coordinator-owned step. It may use the network;
 source preparation and final replay may not.
 
-Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash` 4 or newer, `git`,
-`patch`, `tar`, `sha256sum`, and `sha512sum`. `prepare-sources.sh` uses
-`mapfile`, a bash 4 builtin. Each host step runs the script with a cleared
-environment, so it finds `bash` and its other tools only on the `PATH` that the
-step gives it: `/usr/bin:/bin` on Linux, and `CQ_PREPARE_PATH` on the
-GitHub-hosted macOS runner, where the system bash is 3.2.57.
+Use Rust and Cargo 1.98.1, Python 3.11 or newer, `bash` 4.1 or newer, `git`,
+`patch`, `tar`, `sha256sum`, and `sha512sum`. Before 4.1, bash does not apply
+`set -e` to a false `[[ … ]]`, so a failed check would not stop a block. The
+system bash on the GitHub-hosted macOS runner is 3.2.57, so run the hosted
+block with a newer one. Each host step runs `prepare-sources.sh` with a cleared
+environment, so the script finds `bash` and its other tools only on the `PATH`
+that the step gives it: `/usr/bin:/bin` on Linux, and `CQ_PREPARE_PATH` on
+macOS.
 Execution also requires declared C and C++ compilers, linker,
 archiver, indexer, CMake and its generator, make, Perl, libclang, and the
 platform SDK. Use a fresh, task-owned Cargo home for each acquisition or
@@ -100,9 +97,6 @@ execution phase. Do not expose credential-bearing environment values in
 evidence.
 
 ## Dependency checkpoint
-
-Check [Open weaknesses](#open-weaknesses) before you run any block in this
-section.
 
 Only the coordinator runs this stage. It resolves and fetches public Cargo
 inputs, but it must not build or run build scripts, proc macros, libraries,
@@ -123,12 +117,19 @@ already holds the archives when the block tests for a clean tree. `CQ_REVISION`
 in later steps is a separate setting. In each of those steps it names the
 revision the step runs at, which holds the locks this checkpoint writes.
 
-Set `CQ_CARGO_BIN` and `CQ_RUSTC_BIN` to the absolute paths of direct Rust
-1.98.1 binaries, not of rustup's proxies; this step installs no toolchain. Give
-`CQ_CARGO_HOME` and `CQ_CARGO_WORK` as absolute paths. `CQ_CARGO_WORK` is the
-Cargo working directory: an existing, empty directory outside the checkout.
-`CQ_CARGO_HOME` must be new or empty, because Cargo reuses a source that an
-earlier run unpacked there without hashing its files again.
+Set `CQ_CARGO_BIN` and `CQ_RUSTC_BIN` to the absolute paths of the direct Rust
+1.98.1 binaries: the files `cargo` and `rustc` in the `bin` directory of the
+installed 1.98.1 toolchain, not rustup's proxies of the same names. This step
+installs no toolchain. The block tests that each path is a regular executable
+file and not a symbolic link, which does not prove that it is a direct binary.
+
+Give `CQ_CARGO_HOME` and `CQ_CARGO_WORK` as absolute paths. `CQ_CARGO_HOME`
+must be new or empty, because Cargo reuses a source that an earlier run
+unpacked there without hashing its files again. `CQ_CARGO_WORK` is an existing,
+empty directory with no `.cargo/config`, `.cargo/config.toml`,
+`rust-toolchain`, or `rust-toolchain.toml` in any directory above it. That
+rules out the checkout, which has two of these files, and a home directory that
+has a `.cargo/config.toml`.
 
 The block runs every rustc and Cargo command through `cq_isolated`: from
 `CQ_CARGO_WORK`, with a cleared environment. Each command receives only `HOME`
@@ -137,24 +138,17 @@ binary's directory, `/usr/bin`, and `/bin`, and two fixed settings that restate
 Cargo's defaults. No proxy, certificate, locale, or rustup variable of the
 caller reaches them. That is true only of variables: when Cargo has no
 `http.proxy` of its own it uses Git's, and `/etc/gitconfig` is still read.
-Before each command, `cq_isolated` stops if a `.cargo/config`,
-`.cargo/config.toml`, `rust-toolchain`, or `rust-toolchain.toml` exists in the
-working directory or in any directory above it, or if the Cargo home holds a
-configuration or credentials file. It also stops if any directory above the
-proof's, other than the repository root, holds a `Cargo.toml`, because Cargo
-looks for a workspace root upward from the manifest. The repository's own
-`.cargo/config.toml` is a configuration file, so a working directory inside the
-checkout stops the block at its first rustc call, before it records the base
-commit or prepares the sources. So does one under a home directory that has a
-`.cargo/config.toml`. Cargo finds its configuration by working directory, so it
-no longer reads the repository's file, which sets offline mode.
-`--config net.offline=false` now only restates Cargo's default, and the
-`--offline` flag alone makes the metadata and tree commands offline.
 
-The block tests that each tool path is a regular executable file and not a
-symbolic link. That does not prove that either is a direct binary. `cq_isolated`
-gives a rustup proxy no rustup variable, an empty `HOME`, and no toolchain file
-to choose a toolchain with. Then run:
+Before each command, `cq_isolated` stops if one of those four files is in the
+working directory or above it, if the Cargo home holds a configuration or
+credentials file, or if any directory above the proof's, other than the
+repository root, holds a `Cargo.toml`, because Cargo looks for a workspace root
+upward from the manifest.
+
+Cargo looks for configuration from its working directory, so it does not read
+the repository's `.cargo/config.toml`, which sets offline mode.
+`--config net.offline=false` therefore only restates Cargo's default, and the
+`--offline` flag alone makes the metadata and tree commands offline. Then run:
 
 ```sh
 set -euo pipefail
@@ -314,11 +308,10 @@ piece of evidence that depends on either lock. Run the block above with its
 lock commands, from `mkdir -p "$CQ_PROOF/locks"` through the copy into
 `locks/`, replaced by a targeted update of the one package in each root. For a
 renewal, `CQ_CHECKPOINT_BASE` names the clean reviewed commit that holds the
-locks the renewal starts from, and the block records it in
-`checkpoint-base.txt` as it does for a first checkpoint. Both renewal blocks
-below call `cq_cargo`, which the block above defines before its lock commands,
-so run them in the shell that ran that part of it. Install the committed
-workspace lock, update the workspace root first, and copy the result back:
+locks the renewal starts from. Both renewal blocks below call `cq_cargo`, which
+the block above defines before its lock commands, so run them in the shell that
+ran that part of it. Install the committed workspace lock, update the workspace
+root first, and copy the result back:
 
 ```sh
 CQ_PACKAGE=${CQ_PACKAGE:?set CQ_PACKAGE to the one package to move}
@@ -408,19 +401,20 @@ regenerating either lock.
 On the hosted macOS checkout, set a fresh public-source directory, Cargo home,
 Cargo working directory, and evidence directory. Keep the input directory
 outside the checkout or under a path that Git ignores: it already holds the
-archives when the block tests for a clean tree. `CQ_CARGO_BIN`,
-`CQ_RUSTC_BIN`, `CQ_CARGO_HOME`, and `CQ_CARGO_WORK` follow the same rules as
-in the Linux block above, and `cq_isolated` is the same function with the same
-limits. On a runner whose `cargo` and `rustc` are rustup's proxies, the direct
-binaries are the files of the same names in the installed 1.98.1 toolchain's
-`bin` directory. Set `CQ_PREPARE_PATH` to the absolute directories, separated by
-colons, where `prepare-sources.sh` is to find its tools; the first `bash` in
-them must be version 4 or newer. The block lists the tools found there in
-`prepare-tools.txt` and records `CQ_REVISION` in `checkpoint-revision.txt`, both
-in the evidence directory. Then run:
+archives when the block tests for a clean tree. `CQ_CARGO_BIN`, `CQ_RUSTC_BIN`,
+`CQ_CARGO_HOME`, and `CQ_CARGO_WORK` follow the same rules as in the Linux
+block above, and `cq_isolated` is the same function with the same limits. Set
+`CQ_PREPARE_PATH` to the absolute directories, separated by colons, where
+`prepare-sources.sh` is to find its tools; the first `bash` in them must also
+be 4.1 or newer. The block lists the tools found there and that bash's version
+in `prepare-tools.txt`, and records `CQ_REVISION` in `checkpoint-revision.txt`,
+both in the evidence directory. Then run:
 
 ```sh
 set -euo pipefail
+case "$BASH_VERSION" in
+  [1-3].* | 4.0.*) echo "Run this block with bash 4.1 or newer" >&2; exit 1 ;;
+esac
 CQ_REPO=$(git rev-parse --show-toplevel)
 CQ_PROOF="$CQ_REPO/proofs/exact-target-tough"
 CQ_INPUTS=${CQ_INPUTS:?set CQ_INPUTS to the public-source directory}
@@ -514,9 +508,11 @@ test "$(git rev-parse HEAD)" = "$CQ_REVISION"
 test -z "$(git status --porcelain=v1 --untracked-files=all)"
 printf '%s\n' "$CQ_REVISION" >"$CQ_EVIDENCE/checkpoint-revision.txt"
 /usr/bin/env -i "PATH=$CQ_PREPARE_PATH" bash --norc -c \
-  'type -P bash python3 tar patch find sed sha256sum && type -t mapfile' \
+  'type -P bash python3 tar patch find sed grep sha256sum \
+    && echo "$BASH_VERSION" \
+    && [[ $BASH_VERSION != [1-3].* && $BASH_VERSION != 4.0.* ]]' \
   >"$CQ_EVIDENCE/prepare-tools.txt" \
-  || { echo "CQ_PREPARE_PATH lacks bash 4 or another tool" >&2; exit 1; }
+  || { echo "CQ_PREPARE_PATH lacks bash 4.1 or another tool" >&2; exit 1; }
 (cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
 /usr/bin/env -i "PATH=$CQ_PREPARE_PATH" \
   bash "$CQ_PROOF/scripts/prepare-sources.sh" \
@@ -4142,19 +4138,17 @@ not rely on, any existing ignored `.work/tough` tree. Set the two tool paths to
 direct Rust 1.98.1 binaries; this step installs no host package or toolchain.
 
 The block runs each of its rustc and Cargo commands, the two fetches included,
-with a cleared environment and from the new, empty host home, not from the
-caller's working directory. The locks fix the checksum of every registry crate,
-but they do not fix the registry, the proxy, or the certificates that a
-configuration file can name, and a checkout under a home directory lies below
-that home's `.cargo/config.toml`. Before each command the block therefore stops
-if a `.cargo/config`, `.cargo/config.toml`, `rust-toolchain`, or
-`rust-toolchain.toml` exists in the host home or in any directory above it, or
-if a `Cargo.toml` other than the repository root's exists above the proof. An
-acquisition root inside the checkout stops the block for the first of these
-reasons, as does one under a home directory that has a `.cargo/config.toml`.
-The `--config net.offline=false` argument now only restates Cargo's default. As
-in the dependency checkpoint, the block does not prove that the two tool paths
-are direct binaries, and Git's `http.proxy` can still apply.
+with a cleared environment and from the new, empty host home. The locks fix the
+checksum of every registry crate, but they do not fix the registry, the proxy,
+or the certificates that a configuration file can name. Before each command the
+block therefore stops if a `.cargo/config`, `.cargo/config.toml`,
+`rust-toolchain`, or `rust-toolchain.toml` exists in the host home or in any
+directory above it, or if a `Cargo.toml` other than the repository root's
+exists above the proof. An acquisition root inside the checkout stops the block
+for the first of these reasons, as does one under a home directory that has a
+`.cargo/config.toml`. As in the dependency checkpoint, the block does not prove
+that the two tool paths are direct binaries, and Git's `http.proxy` can still
+apply.
 
 The `.codiquary-prepared-tree` file is the dependency-checkpoint source listing
 created before this block installs the reviewed workspace lock. Its `Cargo.lock`
