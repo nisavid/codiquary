@@ -40,10 +40,6 @@ before the proof's test is ever run. The numbers are fixed: they match the
 which gives the detail and lists the smaller repairs that are also owed, with
 their own deadlines.
 
-**Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
-section**, including a renewal and the hosted macOS confirmation, until a
-security review confirms that all the repairs owed before that step are done.
-
 **Do not call the container engine**, for any purpose, until these and every
 other repair that the comment lists before an engine call are made:
 
@@ -101,9 +97,6 @@ execution phase. Do not expose credential-bearing environment values in
 evidence.
 
 ## Dependency checkpoint
-
-Check [Open weaknesses](#open-weaknesses) before you run any block in this
-section.
 
 Only the coordinator runs this stage. It resolves and fetches public Cargo
 inputs, but it must not build or run build scripts, proc macros, libraries,
