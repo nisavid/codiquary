@@ -40,6 +40,11 @@ before the proof's test is ever run. The numbers are fixed: they match the
 which gives the detail and lists the smaller repairs that are also owed, with
 their own deadlines.
 
+**Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
+section**, including a renewal and the hosted macOS confirmation. That step
+waits for one thing: a security review has not yet confirmed that everything
+owed before it is done.
+
 **Do not call the container engine**, for any purpose, until these and every
 other repair that the comment lists before an engine call are made:
 
@@ -98,6 +103,9 @@ evidence.
 
 ## Dependency checkpoint
 
+Check [Open weaknesses](#open-weaknesses) before you run any block in this
+section.
+
 Only the coordinator runs this stage. It resolves and fetches public Cargo
 inputs, but it must not build or run build scripts, proc macros, libraries,
 fixture authors, or tests.
@@ -108,14 +116,24 @@ each from a clean shell. A block's own commands, such as `git` and `sha256sum`,
 use that shell's functions, `PATH`, and `GIT_*` variables, and no block checks
 them.
 
+Run the checkpoint block, a renewal, and the hosted macOS block only in a fresh
+clone of the reviewed commit, and make a new clone for each run. `git status`
+alone does not show that a checkout is fresh: index flags, exclude files, and
+settings can hide a change from it, and it leaves out ignored files such as an
+old `target/`, where Cargo keeps answers it had from rustc. So the block also
+compares the checkout with the commit itself, and stops if a tracked file
+differs or if there is any other file or directory, ignored or not. It does not
+examine what is inside `.git`.
+
 From the repository root, set fresh task-owned input, Cargo-cache, Cargo
-working, and evidence directories, and set `CQ_CHECKPOINT_BASE`. It names the
-clean reviewed commit this checkpoint resolves from, by full commit ID, and the
-block records it in `checkpoint-base.txt` in the evidence directory. Keep the
-input directory outside the checkout or under a path that Git ignores: it
-already holds the archives when the block tests for a clean tree. `CQ_REVISION`
-in later steps is a separate setting. In each of those steps it names the
-revision the step runs at, which holds the locks this checkpoint writes.
+working, and evidence directories, all outside the checkout, and set
+`CQ_CHECKPOINT_BASE`. It names the clean reviewed commit this checkpoint
+resolves from, by full commit ID, and the block records it in
+`checkpoint-base.txt` in the evidence directory. The block also lists there, in
+`prepare-tools.txt`, the main tools that `prepare-sources.sh` uses and the
+version of bash. `CQ_REVISION` in later steps is a separate setting. In each of
+those steps it names the revision the step runs at, which holds the locks this
+checkpoint writes.
 
 Set `CQ_CARGO_BIN` and `CQ_RUSTC_BIN` to the absolute paths of the direct Rust
 1.98.1 binaries: the files `cargo` and `rustc` in the `bin` directory of the
@@ -241,7 +259,32 @@ esac
 test "$(git rev-parse HEAD)" = "$CQ_CHECKPOINT_BASE"
 cq_status=$(git status --porcelain=v1 --untracked-files=all)
 test -z "$cq_status"
+# Index flags, exclude files, attributes, and settings can hide a difference
+# from git status, so compare again through an empty temporary repository that
+# has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git rev-parse HEAD)"
+  cq_git ls-files --modified --others --directory
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Not a fresh clone of the commit:" "$cq_extra" >&2
+  exit 1
+fi
 printf '%s\n' "$CQ_CHECKPOINT_BASE" >"$CQ_EVIDENCE/checkpoint-base.txt"
+/usr/bin/env -i PATH=/usr/bin:/bin bash --norc -c 'type -P bash python3 tar patch \
+  find sed grep sha256sum && echo "$BASH_VERSION"' >"$CQ_EVIDENCE/prepare-tools.txt"
 (cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
 /usr/bin/env -i PATH=/usr/bin:/bin \
   bash "$CQ_PROOF/scripts/prepare-sources.sh" \
@@ -399,10 +442,9 @@ replay.
 Resolve the locks only once per checkpoint. After the coordinator freezes
 those exact files, confirm the actual hosted macOS arm64 graph without
 regenerating either lock.
-On the hosted macOS checkout, set a fresh public-source directory, Cargo home,
-Cargo working directory, and evidence directory. Keep the input directory
-outside the checkout or under a path that Git ignores: it already holds the
-archives when the block tests for a clean tree. `CQ_CARGO_BIN`, `CQ_RUSTC_BIN`,
+In a fresh clone of the frozen revision on the hosted macOS machine, set a fresh
+public-source directory, Cargo home, Cargo working directory, and evidence
+directory, all outside the checkout. `CQ_CARGO_BIN`, `CQ_RUSTC_BIN`,
 `CQ_CARGO_HOME`, and `CQ_CARGO_WORK` follow the same rules as in the Linux
 block above, and `cq_isolated` is the same function with the same limits. Set
 `CQ_PREPARE_PATH` to the absolute directories, separated by colons, where
@@ -510,6 +552,29 @@ esac
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
 cq_status=$(git status --porcelain=v1 --untracked-files=all)
 test -z "$cq_status"
+# Index flags, exclude files, attributes, and settings can hide a difference
+# from git status, so compare again through an empty temporary repository that
+# has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git rev-parse HEAD)"
+  cq_git ls-files --modified --others --directory
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Not a fresh clone of the commit:" "$cq_extra" >&2
+  exit 1
+fi
 printf '%s\n' "$CQ_REVISION" >"$CQ_EVIDENCE/checkpoint-revision.txt"
 /usr/bin/env -i "PATH=$CQ_PREPARE_PATH" bash --norc -c \
   'type -P bash python3 tar patch find sed grep sha256sum \
@@ -4152,7 +4217,9 @@ block therefore stops if a `.cargo/config`, `.cargo/config.toml`,
 directory above it, or if a `Cargo.toml` other than the repository root's
 exists above the proof. An acquisition root inside the checkout stops the block
 for the first of these reasons, as does one under a home directory that has a
-`.cargo/config.toml`. As in the dependency checkpoint, the block does not prove
+`.cargo/config.toml`. Unlike the dependency checkpoint, this block needs no
+fresh clone: it stops if a tracked file differs from the commit, but not for an
+ignored file. As in the dependency checkpoint, the block does not prove
 that the two tool paths are direct binaries, and Git's `http.proxy` can still
 apply.
 
@@ -4199,6 +4266,28 @@ chmod 700 "$CQ_CARGO_ACQUISITION_ROOT" "$CQ_RESOLUTION_CARGO_HOME" \
 
 cq_status=$(git -C "$CQ_REPO" status --porcelain=v1 --untracked-files=all)
 test -z "$cq_status"
+# Index flags, attributes, and settings can hide a changed file from git status,
+# so compare again through an empty temporary repository that has none of them.
+cq_extra=$(
+  set -e
+  cq_compare=$(mktemp -d)
+  trap 'rm -rf -- "$cq_compare"' EXIT
+  cq_objects=$(git -C "$CQ_REPO" rev-parse --path-format=absolute --git-path objects)
+  cq_git() {
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+      "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
+      "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
+  }
+  cq_git init -q
+  mkdir -p "$cq_compare/info"
+  echo '* -text' >"$cq_compare/info/attributes"
+  cq_git read-tree "$(git -C "$CQ_REPO" rev-parse HEAD)"
+  cq_git ls-files --modified
+)
+if test -n "$cq_extra"; then
+  printf '%s\n' "Tracked files differ from the commit:" "$cq_extra" >&2
+  exit 1
+fi
 (
   cd "$CQ_INPUTS"
   sha256sum -c "$CQ_PROOF/source-archives.sha256"
@@ -8731,16 +8820,17 @@ The corrected source admits no operation by itself. Preserve these observations
 at each transition; a changed source, input, controller, image, cache, phase
 boundary, or evidence dependency invalidates every affected later gate.
 
-1. **Dependency checkpoint:** before resolution or fetching, require the clean
-   reviewed source revision, exact two public source archives, fresh task-owned
-   input, Cargo-home, Cargo working, and evidence directories, the Cargo home
-   and working directory empty, direct Rust/Cargo 1.98.1 binaries, no Cargo
-   configuration or toolchain file in or above the Cargo working directory, no
-   `Cargo.toml` above the proof except the repository root's, and an empty
-   index. Observe the recorded base commit, the hosted run's recorded revision
-   and tools, both generated locks, both hosted-target graphs, exact `-p tough`
-   reachability, build scripts, proc macros, licenses, checksums, and the
-   prepared path-source digest before any compilation.
+1. **Dependency checkpoint:** before resolution or fetching, require a fresh
+   clone of the clean reviewed source revision, exact two public source
+   archives, fresh task-owned input, Cargo-home, Cargo working, and evidence
+   directories outside the checkout, the Cargo home and working directory empty,
+   direct Rust/Cargo 1.98.1 binaries, no Cargo configuration or toolchain file
+   in or above the Cargo working directory, no `Cargo.toml` above the proof
+   except the repository root's, and an empty index. Observe the recorded base
+   commit, the hosted run's recorded revision, both runs' recorded tools, both
+   generated locks, both hosted-target graphs, exact `-p tough` reachability,
+   build scripts, proc macros, licenses, checksums, and the prepared path-source
+   digest before any compilation.
 2. **Offline OCI construction:** before staging or build, require the reviewed
    executor source/input bundle, acquired-file manifests, seven exact public
    base blobs, deterministic base archive, and its atomic identity. Observe
