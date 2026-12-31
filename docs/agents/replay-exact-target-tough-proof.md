@@ -41,9 +41,8 @@ which gives the detail and lists the smaller repairs that are also owed, with
 their own deadlines.
 
 **Do not run any command block in the [Dependency checkpoint](#dependency-checkpoint)
-section**, including a renewal and the hosted macOS confirmation. That step
-waits for one thing: a security review has not yet confirmed that everything
-owed before it is done.
+section**, including a renewal and the hosted macOS confirmation, until a
+security review confirms that all the repairs owed before that step are done.
 
 **Do not call the container engine**, for any purpose, until these and every
 other repair that the comment lists before an engine call are made:
@@ -122,8 +121,9 @@ alone does not show that a checkout is fresh: index flags, exclude files, and
 settings can hide a change from it, and it leaves out ignored files such as an
 old `target/`, where Cargo keeps answers it had from rustc. So the block also
 compares the checkout with the commit itself, and stops if a tracked file
-differs or if there is any other file or directory, ignored or not. It does not
-examine what is inside `.git`.
+differs or if Git lists any other file or directory, ignored or not. It does not
+examine what is inside `.git`. Git also lists no other entry of that name, no
+FIFO or socket, and nothing in a directory that it cannot read.
 
 From the repository root, set fresh task-owned input, Cargo-cache, Cargo
 working, and evidence directories, all outside the checkout, and set
@@ -266,15 +266,16 @@ cq_extra=$(
   set -e
   cq_compare=$(mktemp -d)
   trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
   cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
   cq_git() {
-    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
       "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
       "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
   }
   cq_git init -q
   mkdir -p "$cq_compare/info"
-  echo '* -text' >"$cq_compare/info/attributes"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
   cq_git read-tree "$(git rev-parse HEAD)"
   cq_git ls-files --modified --others --directory
 )
@@ -345,6 +346,11 @@ sha256sum "$CQ_PROOF/Cargo.lock" \
   "$CQ_PROOF/locks/tough-workspace.Cargo.lock" \
   >"$CQ_EVIDENCE/locks.sha256"
 ```
+
+Keep this clone until both locks are committed from it, because the evidence
+holds only their digests. If either lock changed, the same commit also holds
+this guide's pins, re-derived as described for a renewal below. For the hosted
+macOS run, `CQ_REVISION` then names that commit, once it is reviewed.
 
 A renewal replaces the checkpoint when one locked input must move, for
 example to take a security fix. It voids the previous checkpoint and every
@@ -559,15 +565,16 @@ cq_extra=$(
   set -e
   cq_compare=$(mktemp -d)
   trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
   cq_objects=$(git rev-parse --path-format=absolute --git-path objects)
   cq_git() {
-    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
       "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
       "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
   }
   cq_git init -q
   mkdir -p "$cq_compare/info"
-  echo '* -text' >"$cq_compare/info/attributes"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
   cq_git read-tree "$(git rev-parse HEAD)"
   cq_git ls-files --modified --others --directory
 )
@@ -4272,15 +4279,16 @@ cq_extra=$(
   set -e
   cq_compare=$(mktemp -d)
   trap 'rm -rf -- "$cq_compare"' EXIT
+  trap 'exit 129' HUP INT TERM
   cq_objects=$(git -C "$CQ_REPO" rev-parse --path-format=absolute --git-path objects)
   cq_git() {
-    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 \
+    /usr/bin/env -i "PATH=$PATH" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
       "GIT_DIR=$cq_compare" "GIT_WORK_TREE=$CQ_REPO" \
       "GIT_OBJECT_DIRECTORY=$cq_objects" git -C "$CQ_REPO" "$@"
   }
   cq_git init -q
   mkdir -p "$cq_compare/info"
-  echo '* -text' >"$cq_compare/info/attributes"
+  echo '* -text -ident !working-tree-encoding' >"$cq_compare/info/attributes"
   cq_git read-tree "$(git -C "$CQ_REPO" rev-parse HEAD)"
   cq_git ls-files --modified
 )
