@@ -141,9 +141,9 @@ caller reaches them. That is true only of variables: when Cargo has no
 
 Before each command, `cq_isolated` stops if one of those four files is in the
 working directory or above it, if the Cargo home holds a configuration or
-credentials file, or if any directory above the proof's, other than the
-repository root, holds a `Cargo.toml`, because Cargo looks for a workspace root
-upward from the manifest.
+credentials file, or if any directory above the proof, other than the repository
+root, holds a `Cargo.toml`, because Cargo looks for a workspace root upward from
+the manifest.
 
 Cargo looks for configuration from its working directory, so it does not read
 the repository's `.cargo/config.toml`, which sets offline mode.
@@ -239,7 +239,8 @@ case "$(cq_cargo --version)" in
 esac
 
 test "$(git rev-parse HEAD)" = "$CQ_CHECKPOINT_BASE"
-test -z "$(git status --porcelain=v1 --untracked-files=all)"
+cq_status=$(git status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
 printf '%s\n' "$CQ_CHECKPOINT_BASE" >"$CQ_EVIDENCE/checkpoint-base.txt"
 (cd "$CQ_INPUTS" && sha256sum -c "$CQ_PROOF/source-archives.sha256")
 /usr/bin/env -i PATH=/usr/bin:/bin \
@@ -406,8 +407,10 @@ archives when the block tests for a clean tree. `CQ_CARGO_BIN`, `CQ_RUSTC_BIN`,
 block above, and `cq_isolated` is the same function with the same limits. Set
 `CQ_PREPARE_PATH` to the absolute directories, separated by colons, where
 `prepare-sources.sh` is to find its tools; the first `bash` in them must also
-be 4.1 or newer. The block lists the tools found there and that bash's version
-in `prepare-tools.txt`, and records `CQ_REVISION` in `checkpoint-revision.txt`,
+be 4.1 or newer. Include the system directories, `/usr/bin` and `/bin`, because
+the script also needs ordinary commands that the block does not check. The block
+checks for the main tools, lists them and that bash's version in
+`prepare-tools.txt`, and records `CQ_REVISION` in `checkpoint-revision.txt`,
 both in the evidence directory. Then run:
 
 ```sh
@@ -505,7 +508,8 @@ case "$(cq_cargo --version)" in
 esac
 
 test "$(git rev-parse HEAD)" = "$CQ_REVISION"
-test -z "$(git status --porcelain=v1 --untracked-files=all)"
+cq_status=$(git status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
 printf '%s\n' "$CQ_REVISION" >"$CQ_EVIDENCE/checkpoint-revision.txt"
 /usr/bin/env -i "PATH=$CQ_PREPARE_PATH" bash --norc -c \
   'type -P bash python3 tar patch find sed grep sha256sum \
@@ -4134,8 +4138,10 @@ source tree and populates one new task-owned resolution home with exactly two
 online `cargo fetch --locked` actions, one per unchanged lock and without
 `--target`, so Cargo requests all target dependencies. The unchanged normalizer
 requires both locks' complete registry package union. This replaces, and does
-not rely on, any existing ignored `.work/tough` tree. Set the two tool paths to
-direct Rust 1.98.1 binaries; this step installs no host package or toolchain.
+not rely on, any existing ignored `.work/tough` tree. Start the block from a
+clean shell, and set the two tool paths to direct Rust 1.98.1 binaries, chosen
+as [Dependency checkpoint](#dependency-checkpoint) describes; this step installs
+no host package or toolchain.
 
 The block runs each of its rustc and Cargo commands, the two fetches included,
 with a cleared environment and from the new, empty host home. The locks fix the
@@ -4191,7 +4197,8 @@ mkdir -p "$CQ_RESOLUTION_CARGO_HOME" "$CQ_CARGO_HOST_HOME" \
 chmod 700 "$CQ_CARGO_ACQUISITION_ROOT" "$CQ_RESOLUTION_CARGO_HOME" \
   "$CQ_CARGO_HOST_HOME" "$CQ_CARGO_ACQUISITION_EVIDENCE"
 
-test -z "$(git -C "$CQ_REPO" status --porcelain=v1 --untracked-files=all)"
+cq_status=$(git -C "$CQ_REPO" status --porcelain=v1 --untracked-files=all)
+test -z "$cq_status"
 (
   cd "$CQ_INPUTS"
   sha256sum -c "$CQ_PROOF/source-archives.sha256"
@@ -8407,7 +8414,7 @@ execution and renews that review.
 
 Hosted macOS arm64 is a separate later admission. Linux-generated macOS target
 metadata is not a hosted observation. Before hosted fixture-independent replay,
-bind Bash with `mapfile`, Python 3.11 or newer, GNU-compatible preparation and
+bind Bash 4.1 or newer, Python 3.11 or newer, GNU-compatible preparation and
 checksum tools, Rust/Cargo 1.98.1 with rustfmt and Clippy, exact Xcode and SDK
 identities, one exact libclang file, a fresh verified Cargo home, and an
 OS-enforced offline boundary. Do not reuse `cq_linux_run` or report Linux
@@ -8728,12 +8735,12 @@ boundary, or evidence dependency invalidates every affected later gate.
    reviewed source revision, exact two public source archives, fresh task-owned
    input, Cargo-home, Cargo working, and evidence directories, the Cargo home
    and working directory empty, direct Rust/Cargo 1.98.1 binaries, no Cargo
-   configuration in or above the Cargo working directory, no `Cargo.toml` above
-   the proof except the repository root's, and an empty index. Observe the
-   recorded base commit, the hosted run's recorded revision and tools, both
-   generated locks, both hosted-target graphs, exact `-p tough` reachability,
-   build scripts, proc macros, licenses, checksums, and the prepared
-   path-source digest before any compilation.
+   configuration or toolchain file in or above the Cargo working directory, no
+   `Cargo.toml` above the proof except the repository root's, and an empty
+   index. Observe the recorded base commit, the hosted run's recorded revision
+   and tools, both generated locks, both hosted-target graphs, exact `-p tough`
+   reachability, build scripts, proc macros, licenses, checksums, and the
+   prepared path-source digest before any compilation.
 2. **Offline OCI construction:** before staging or build, require the reviewed
    executor source/input bundle, acquired-file manifests, seven exact public
    base blobs, deterministic base archive, and its atomic identity. Observe
