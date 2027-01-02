@@ -9,6 +9,22 @@ frontier. Claim a ticket by assigning it to the driving developer before work.
 Record a resolution comment, update the map's decision index when applicable,
 and close the ticket last.
 
+Don't claim a ticket that somebody already has, one that's on hold, or one on
+which you could do nothing until something else happens. Such a ticket isn't on
+the frontier. Before you claim a ticket, read its assignee, labels, blockers,
+body, and comments. If an assigned ticket has shown no work for more than seven
+days, ask its holder or the maintainer whether you can take it over.
+
+A ticket with an open blocker is free only if its body or a comment says which
+part can go on now. Then claim it for that part. When you set a blocker that
+stops only a part of the work, or put such a ticket down, write that comment.
+
+A hold counts until a later comment says that it has ended. When what the hold
+note names has happened, or the maintainer lifts the hold, write that comment,
+and then set the status from the table below. If you can't tell whether it has
+happened, ask the hold's owner, or the maintainer if the note names none. Only
+the maintainer and this repository's agents can set or end a hold.
+
 ## Linear statuses
 
 The status says what is true now. Set it from the facts, not from what the plan
